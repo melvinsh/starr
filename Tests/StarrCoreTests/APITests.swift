@@ -62,6 +62,7 @@ struct APITests {
   @Test func loginSendsEmptyPasswordAndAuthHeader() async throws {
     let bodyBox = LockedBox<Data?>(nil)
     let headerBox = LockedBox<String?>(nil)
+    let headerCapture = LockedBox<[String: String]>([:])
     MockURLProtocol.handler = { request in
       #expect(request.url?.host == "example.test")
       if request.url?.path == "/System/Info/Public" {
@@ -69,6 +70,10 @@ struct APITests {
       }
       bodyBox.set(request.bodyData)
       headerBox.set(request.value(forHTTPHeaderField: "Authorization"))
+      headerCapture.set([
+        "CF-Access-Client-Id": request.value(forHTTPHeaderField: "CF-Access-Client-Id") ?? "",
+        "CF-Access-Client-Secret": request.value(forHTTPHeaderField: "CF-Access-Client-Secret") ?? "",
+      ])
       let json = #"{"AccessToken":"TOK","ServerId":"S","User":{"Id":"U","Name":"tester"}}"#
       return mockResponse(for: request, status: 200, body: json)
     }
@@ -82,6 +87,7 @@ struct APITests {
       username: "tester",
       password: "",
       deviceId: "DEV",
+      customHeaders: ["CF-Access-Client-Id": "cid"],
       urlSession: urlSession
     )
 
@@ -89,10 +95,12 @@ struct APITests {
     #expect(session.userId == "U")
     #expect(session.userName == "tester")
     #expect(session.deviceId == "DEV")
+    #expect(session.customHeaders["CF-Access-Client-Id"] == "cid")
     #expect(
       headerBox.value
         == #"MediaBrowser Client="login", Device="probe", DeviceId="DEV", Version="1.0""#
     )
+    #expect(headerCapture.value["CF-Access-Client-Id"] == "cid")
 
     let body = try #require(bodyBox.value)
     let object = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -219,6 +227,41 @@ struct APITests {
     let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
     #expect(components.path == "/UserItems/abc/UserData")
     #expect(components.queryItems?.first?.value == "UID")
+  }
+
+  @Test func authenticatedRequestsSendCustomHeaders() async throws {
+    let captured = LockedBox<[String: String]>([:])
+    MockURLProtocol.handler = { request in
+      captured.set([
+        "Authorization": request.value(forHTTPHeaderField: "Authorization") ?? "",
+        "CF-Access-Client-Id": request.value(forHTTPHeaderField: "CF-Access-Client-Id") ?? "",
+        "CF-Access-Client-Secret": request.value(forHTTPHeaderField: "CF-Access-Client-Secret") ?? "",
+      ])
+      return mockResponse(for: request, status: 200, body: #"{"Items":[]}"#)
+    }
+    defer { MockURLProtocol.handler = nil }
+
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MockURLProtocol.self]
+    let client = JellyfinClient(urlSession: URLSession(configuration: configuration))
+    let session = JellyfinSession(
+      serverURL: URL(string: "https://jellyfin.test")!,
+      token: "TOK",
+      userId: "UID",
+      userName: "tester",
+      deviceId: "DEV",
+      customHeaders: [
+        "CF-Access-Client-Id": "cid",
+        "CF-Access-Client-Secret": "secret",
+      ]
+    )
+    await client.setSession(session)
+    _ = try await client.fetchViews()
+
+    let headers = captured.value
+    #expect(headers["CF-Access-Client-Id"] == "cid")
+    #expect(headers["CF-Access-Client-Secret"] == "secret")
+    #expect(headers["Authorization"]?.contains(#"Token="TOK""#) == true)
   }
 
   @Test func subtitleExtensions() {

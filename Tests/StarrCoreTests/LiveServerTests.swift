@@ -13,6 +13,15 @@ struct LiveServerTests {
 
   private static var liveEnabled: Bool { liveURL != nil }
 
+  /// JSON object, e.g. {"CF-Access-Client-Id":"…","CF-Access-Client-Secret":"…"}.
+  private static var liveHeaders: [String: String] {
+    guard let raw = ProcessInfo.processInfo.environment["STARR_LIVE_HEADERS"],
+      let data = raw.data(using: .utf8),
+      let headers = try? JSONDecoder().decode([String: String].self, from: data)
+    else { return [:] }
+    return headers
+  }
+
   private static func liveSession() async throws -> JellyfinSession {
     let env = ProcessInfo.processInfo.environment
     let url = try #require(liveURL)
@@ -20,7 +29,8 @@ struct LiveServerTests {
       serverURL: url,
       username: env["STARR_LIVE_USER"] ?? "tester",
       password: env["STARR_LIVE_PASSWORD"] ?? "",
-      deviceId: "starr-live-test"
+      deviceId: "starr-live-test",
+      customHeaders: liveHeaders
     )
   }
 
@@ -65,7 +75,13 @@ struct LiveServerTests {
       )
     )
     request.setValue("bytes=0-65535", forHTTPHeaderField: "Range")
-    request.setValue(Endpoints.authHeader(session: session), forHTTPHeaderField: "Authorization")
+    Endpoints.apply(
+      headers: Endpoints.mergedHeaders(
+        custom: session.customHeaders,
+        authorization: Endpoints.authHeader(session: session)
+      ),
+      to: &request
+    )
 
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = 20

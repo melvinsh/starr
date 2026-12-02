@@ -92,7 +92,10 @@ final class PlaybackController: ObservableObject {
         itemId: item.id,
         mediaSourceId: item.mediaSourceId
       )
-      headers["Authorization"] = Endpoints.authHeader(session: session)
+      headers = Endpoints.mergedHeaders(
+        custom: session.customHeaders,
+        authorization: Endpoints.authHeader(session: session)
+      )
       isLocalPlayback = false
     }
 
@@ -144,16 +147,14 @@ final class PlaybackController: ObservableObject {
       if url == nil || !FileManager.default.fileExists(atPath: url!.path) {
         let cached = cacheDirectory.appending(path: "\(reference.streamIndex).\(ext)")
         if !FileManager.default.fileExists(atPath: cached.path) {
-          let remote = Endpoints.subtitleURL(
-            baseURL: session.serverURL,
+          var request = Endpoints.subtitleRequest(
+            session: session,
             itemId: item.id,
             mediaSourceId: item.mediaSourceId,
             streamIndex: reference.streamIndex,
             format: ext
           )
-          var request = URLRequest(url: remote)
           request.timeoutInterval = 15
-          request.setValue(Endpoints.authHeader(session: session), forHTTPHeaderField: "Authorization")
           do {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { continue }

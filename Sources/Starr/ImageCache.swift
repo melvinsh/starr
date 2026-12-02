@@ -18,6 +18,7 @@ actor ImageCache {
   private var baseURL: URL?
   private var token = ""
   private var deviceId = "starr-images"
+  private var customHeaders: [String: String] = [:]
   private var inFlight: [String: Task<SendableImageBox?, Never>] = [:]
   private var activeFetches = 0
   private let maxConcurrentFetches = 4
@@ -40,10 +41,16 @@ actor ImageCache {
     pruneDiskCache()
   }
 
-  func configure(baseURL: URL, token: String, deviceId: String) {
+  func configure(
+    baseURL: URL,
+    token: String,
+    deviceId: String,
+    customHeaders: [String: String] = [:]
+  ) {
     self.baseURL = baseURL
     self.token = token
     self.deviceId = deviceId
+    self.customHeaders = customHeaders
   }
 
   func image(itemId: String, tag: String?, kind: ImageKind, maxWidth: Int) async -> SendableImageBox? {
@@ -75,9 +82,12 @@ actor ImageCache {
       data = cached
     } else {
       var request = URLRequest(url: url)
-      request.setValue(
-        Endpoints.authHeader(token: token, deviceId: deviceId),
-        forHTTPHeaderField: "Authorization"
+      Endpoints.apply(
+        headers: Endpoints.mergedHeaders(
+          custom: customHeaders,
+          authorization: Endpoints.authHeader(token: token, deviceId: deviceId)
+        ),
+        to: &request
       )
       guard let (downloaded, response) = try? await urlSession.data(for: request),
         (response as? HTTPURLResponse)?.statusCode == 200

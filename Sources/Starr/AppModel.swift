@@ -131,7 +131,12 @@ final class AppModel: ObservableObject {
     }
   }
 
-  func login(server: String, username: String, password: String) async {
+  func login(
+    server: String,
+    username: String,
+    password: String,
+    customHeaders: [String: String] = [:]
+  ) async {
     guard !isLoggingIn else { return }
     isLoggingIn = true
     loginError = nil
@@ -146,9 +151,11 @@ final class AppModel: ObservableObject {
         serverURL: url,
         username: username,
         password: password,
-        deviceId: deviceId
+        deviceId: deviceId,
+        customHeaders: customHeaders
       )
       try await sessionStore.save(newSession)
+      try? SessionStore.saveHeaderText(CustomHeaders.format(customHeaders))
       UserDefaults.standard.set(url.absoluteString, forKey: "lastServerURL")
       UserDefaults.standard.set(username, forKey: "lastUsername")
       await adopt(newSession)
@@ -185,8 +192,12 @@ final class AppModel: ObservableObject {
     await imageCache.configure(
       baseURL: newSession.serverURL,
       token: newSession.token,
-      deviceId: newSession.deviceId
+      deviceId: newSession.deviceId,
+      customHeaders: newSession.customHeaders
     )
+    if !newSession.customHeaders.isEmpty {
+      try? SessionStore.saveHeaderText(CustomHeaders.format(newSession.customHeaders))
+    }
     await downloadManager?.configure(session: newSession)
     phase = .loggedIn
     await loadCachedLibrary()

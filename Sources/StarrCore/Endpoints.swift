@@ -42,6 +42,27 @@ public enum Endpoints {
     #"MediaBrowser Client="login", Device="probe", DeviceId="\#(deviceId)", Version="1.0""#
   }
 
+  /// Custom headers are applied to every request; the Authorization header stays app-owned.
+  public static func mergedHeaders(
+    custom: [String: String],
+    authorization: String?
+  ) -> [String: String] {
+    var headers: [String: String] = [:]
+    for (name, value) in custom where name.lowercased() != "authorization" {
+      headers[name] = value
+    }
+    if let authorization {
+      headers["Authorization"] = authorization
+    }
+    return headers
+  }
+
+  public static func apply(headers: [String: String], to request: inout URLRequest) {
+    for (name, value) in headers {
+      request.setValue(value, forHTTPHeaderField: name)
+    }
+  }
+
   // MARK: - Item URLs
 
   public static func streamURL(baseURL: URL, itemId: String, mediaSourceId: String?) -> URL {
@@ -57,10 +78,36 @@ public enum Endpoints {
   public static func downloadRequest(session: JellyfinSession, itemId: String, existingBytes: Int64) -> URLRequest {
     let url = session.serverURL.appending(path: "Items/\(itemId)/Download")
     var request = URLRequest(url: url)
-    request.setValue(authHeader(session: session), forHTTPHeaderField: "Authorization")
+    apply(
+      headers: mergedHeaders(custom: session.customHeaders, authorization: authHeader(session: session)),
+      to: &request
+    )
     if existingBytes > 0 {
       request.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
     }
+    return request
+  }
+
+  public static func subtitleRequest(
+    session: JellyfinSession,
+    itemId: String,
+    mediaSourceId: String?,
+    streamIndex: Int,
+    format: String
+  ) -> URLRequest {
+    var request = URLRequest(
+      url: subtitleURL(
+        baseURL: session.serverURL,
+        itemId: itemId,
+        mediaSourceId: mediaSourceId,
+        streamIndex: streamIndex,
+        format: format
+      )
+    )
+    apply(
+      headers: mergedHeaders(custom: session.customHeaders, authorization: authHeader(session: session)),
+      to: &request
+    )
     return request
   }
 

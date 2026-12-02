@@ -1,3 +1,4 @@
+import StarrCore
 import SwiftUI
 
 struct LoginView: View {
@@ -6,6 +7,9 @@ struct LoginView: View {
   @State private var serverURL = UserDefaults.standard.string(forKey: "lastServerURL") ?? ""
   @State private var username = UserDefaults.standard.string(forKey: "lastUsername") ?? ""
   @State private var password = ""
+  @State private var headerText = SessionStore.loadHeaderText()
+  @State private var showHeaders = !SessionStore.loadHeaderText().isEmpty
+  @State private var headerError: String?
 
   var body: some View {
     VStack(spacing: 20) {
@@ -30,6 +34,39 @@ struct LoginView: View {
       .textFieldStyle(.roundedBorder)
       .frame(width: 340)
 
+      DisclosureGroup(isExpanded: $showHeaders) {
+        VStack(alignment: .leading, spacing: 6) {
+          TextEditor(text: $headerText)
+            .font(.system(.caption, design: .monospaced))
+            .frame(width: 340, height: 88)
+            .padding(4)
+            .background(Color(nsColor: .textBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay {
+              RoundedRectangle(cornerRadius: 6)
+                .stroke(.quaternary)
+            }
+          Text("One Name: Value per line. Sent with every API, image, download and stream request. Authorization stays app-managed.")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 340, alignment: .leading)
+        }
+        .padding(.top, 6)
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "lock.shield")
+          Text("Custom headers")
+          Spacer()
+          if !headerText.isEmpty {
+            Text("Set")
+              .foregroundStyle(.secondary)
+          }
+        }
+        .font(.callout)
+        .frame(width: 340)
+      }
+
       Button {
         connect()
       } label: {
@@ -47,7 +84,7 @@ struct LoginView: View {
       .disabled(app.isLoggingIn || serverURL.isEmpty || username.isEmpty)
       .keyboardShortcut(.defaultAction)
 
-      if let error = app.loginError {
+      if let error = headerError ?? app.loginError {
         Text(error)
           .font(.callout)
           .foregroundStyle(.red)
@@ -60,8 +97,21 @@ struct LoginView: View {
   }
 
   private func connect() {
+    headerError = nil
+    let headers: [String: String]
+    do {
+      headers = try CustomHeaders.parse(headerText)
+    } catch {
+      headerError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+      return
+    }
     Task {
-      await app.login(server: serverURL, username: username, password: password)
+      await app.login(
+        server: serverURL,
+        username: username,
+        password: password,
+        customHeaders: headers
+      )
     }
   }
 }

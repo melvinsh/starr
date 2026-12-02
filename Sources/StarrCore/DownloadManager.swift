@@ -353,15 +353,13 @@ public actor DownloadManager {
     for subtitle in item.externalSubtitles {
       guard let ext = subtitle.fileExtension else { continue }
       let destination = subsDirectory.appending(path: "\(subtitle.streamIndex).\(ext)")
-      let url = Endpoints.subtitleURL(
-        baseURL: session.serverURL,
+      let request = Endpoints.subtitleRequest(
+        session: session,
         itemId: item.id,
         mediaSourceId: item.mediaSourceId,
         streamIndex: subtitle.streamIndex,
         format: ext
       )
-      var request = URLRequest(url: url)
-      request.setValue(Endpoints.authHeader(session: session), forHTTPHeaderField: "Authorization")
       do {
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { continue }

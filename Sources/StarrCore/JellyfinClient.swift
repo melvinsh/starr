@@ -150,11 +150,15 @@ public actor JellyfinClient: JellyfinAPI {
   private let decoder = JSONDecoder()
   private let encoder = JSONEncoder()
 
-  public init() {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.timeoutIntervalForRequest = 10
-    configuration.timeoutIntervalForResource = 30
-    urlSession = URLSession(configuration: configuration)
+  public init(urlSession: URLSession? = nil) {
+    if let urlSession {
+      self.urlSession = urlSession
+    } else {
+      let configuration = URLSessionConfiguration.ephemeral
+      configuration.timeoutIntervalForRequest = 10
+      configuration.timeoutIntervalForResource = 30
+      self.urlSession = URLSession(configuration: configuration)
+    }
   }
 
   public func setSession(_ session: JellyfinSession?) {
@@ -172,6 +176,7 @@ public actor JellyfinClient: JellyfinAPI {
     username: String,
     password: String,
     deviceId: String,
+    customHeaders: [String: String] = [:],
     urlSession injectedSession: URLSession? = nil
   ) async throws -> JellyfinSession {
     let configuration = URLSessionConfiguration.ephemeral
@@ -187,13 +192,23 @@ public actor JellyfinClient: JellyfinAPI {
     let publicURL = serverURL.appending(path: "System/Info/Public")
     var publicRequest = URLRequest(url: publicURL)
     publicRequest.timeoutInterval = 10
+    Endpoints.apply(
+      headers: Endpoints.mergedHeaders(custom: customHeaders, authorization: nil),
+      to: &publicRequest
+    )
     _ = try await perform(publicRequest, with: probeSession, authorized: false)
 
     var loginRequest = URLRequest(url: serverURL.appending(path: "Users/AuthenticateByName"))
     loginRequest.httpMethod = "POST"
     loginRequest.timeoutInterval = 10
+    Endpoints.apply(
+      headers: Endpoints.mergedHeaders(
+        custom: customHeaders,
+        authorization: Endpoints.loginAuthHeader(deviceId: deviceId)
+      ),
+      to: &loginRequest
+    )
     loginRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    loginRequest.setValue(Endpoints.loginAuthHeader(deviceId: deviceId), forHTTPHeaderField: "Authorization")
     loginRequest.httpBody = try JSONEncoder().encode(LoginRequest(username: username, password: password))
 
     let data = try await perform(loginRequest, with: probeSession, authorized: false)
@@ -208,7 +223,8 @@ public actor JellyfinClient: JellyfinAPI {
       token: result.accessToken,
       userId: result.user.id,
       userName: result.user.name,
-      deviceId: deviceId
+      deviceId: deviceId,
+      customHeaders: customHeaders
     )
   }
 
@@ -327,7 +343,10 @@ public actor JellyfinClient: JellyfinAPI {
   private func get(_ url: URL) async throws -> Data {
     let session = try requireSession()
     var request = URLRequest(url: url)
-    request.setValue(Endpoints.authHeader(session: session), forHTTPHeaderField: "Authorization")
+    Endpoints.apply(
+      headers: Endpoints.mergedHeaders(custom: session.customHeaders, authorization: Endpoints.authHeader(session: session)),
+      to: &request
+    )
     return try await perform(request, with: urlSession, authorized: true)
   }
 
@@ -335,8 +354,11 @@ public actor JellyfinClient: JellyfinAPI {
     let session = try requireSession()
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
+    Endpoints.apply(
+      headers: Endpoints.mergedHeaders(custom: session.customHeaders, authorization: Endpoints.authHeader(session: session)),
+      to: &request
+    )
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.setValue(Endpoints.authHeader(session: session), forHTTPHeaderField: "Authorization")
     request.httpBody = body
     return try await perform(request, with: urlSession, authorized: true)
   }
