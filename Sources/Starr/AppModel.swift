@@ -1,0 +1,357 @@
+import AetherEngine
+import Network
+import StarrCore
+import SwiftUI
+
+@MainActor
+final class AppModel: ObservableObject {
+  enum Phase: Equatable {
+    case booting
+    case loggedOut
+    case loggedIn
+  }
+
+  @Published private(set) var phase: Phase = .booting
+  @Published var isLoggingIn = false
+  @Published var loginError: String?
+  @Published var isOnline = true
+  @Published var pendingCount = 0
+  @Published var library: LibrarySnapshot?
+  @Published var selectedItem: MediaItem?
+  @Published var isSyncing = false
+  @Published private(set) var syncedAt: Date?
+
+  let engine: AetherEngine?
+  let startupError: String?
+
+  let client = JellyfinClient()
+  let sessionStore = SessionStore()
+  let imageCache = ImageCache()
+  let libraryService = LibraryService()
+  let db: StarrDatabase?
+  let libraryStore: LibraryStore?
+  let downloadManager: DownloadManager?
+  private(set) var progressSync: ProgressSync?
+  private(set) var playback: PlaybackController?
+
+  @Published var downloads: [DownloadSnapshot] = []
+
+  private(set) var session: JellyfinSession?
+  private var didBoot = false
+  private var observingDownloads = false
+  private var outboxBackoffStep = 0
+  private var outboxRetryAt: Date?
+  private var outboxTimer: Task<Void, Never>?
+  private var observers: [NSObjectProtocol] = []
+  private var pathMonitor: NWPathMonitor?
+
+  init() {
+    var engineError: String?
+    do {
+      let created = try AetherEngine()
+      created.maximumSubtitleOffsetSeconds = 0
+      engine = created
+    } catch {
+      engine = nil
+      engineError = error.localizedDescription
+    }
+
+    var databaseError: String?
+    var database: StarrDatabase?
+    var store: LibraryStore?
+    do {
+      let opened = try StarrDatabase(url: StarrDatabase.defaultURL())
+      database = opened
+      store = LibraryStore(db: opened)
+    } catch {
+      databaseError = "Could not open the library database: \(error.localizedDescription)"
+    }
+    db = database
+    libraryStore = store
+    downloadManager = database.map { DownloadManager(db: $0, libraryStore: store) }
+
+    let errors = [engineError, databaseError].compactMap { $0 }
+    startupError = errors.isEmpty ? nil : errors.joined(separator: "\n")
+
+    let sync = database.flatMap { database in
+      store.map { ProgressSync(db: database, store: $0, api: client) }
+    }
+    progressSync = sync
+
+    if let engine, let store, let sync {
+      playback = PlaybackController(
+        engine: engine,
+        api: client,
+        libraryStore: store,
+        downloadManager: downloadManager,
+        progressSync: sync,
+        db: database
+      )
+    } else {
+      playback = nil
+    }
+
+    wirePlayback()
+  }
+
+  private func wirePlayback() {
+    playback?.onProgressChanged = { [weak self] in
+      guard let self else { return }
+      Task { await self.loadCachedLibrary() }
+    }
+    playback?.onNetworkStatus = { [weak self] online in
+      self?.isOnline = online
+    }
+    playback?.onUnauthorized = { [weak self] in
+      guard let self else { return }
+      Task { await self.handleUnauthorized() }
+    }
+  }
+
+  var userName: String {
+    session?.userName ?? ""
+  }
+
+  // MARK: - Lifecycle
+
+  func boot() async {
+    guard !didBoot else { return }
+    didBoot = true
+    startPathMonitor()
+    try? await downloadManager?.reconcileInterruptedDownloads()
+    startDownloadObservation()
+    startOutboxTimer()
+    installObservers()
+
+    if let stored = await sessionStore.load() {
+      await adopt(stored)
+      Task { await refreshLibrary() }
+    } else {
+      phase = .loggedOut
+    }
+  }
+
+  func login(server: String, username: String, password: String) async {
+    guard !isLoggingIn else { return }
+    isLoggingIn = true
+    loginError = nil
+    defer { isLoggingIn = false }
+
+    do {
+      guard let url = Endpoints.normalizeServerURL(server) else {
+        throw JellyfinError.invalidURL
+      }
+      let deviceId = session?.deviceId ?? SessionStore.deviceId()
+      let newSession = try await JellyfinClient.authenticate(
+        serverURL: url,
+        username: username,
+        password: password,
+        deviceId: deviceId
+      )
+      try await sessionStore.save(newSession)
+      UserDefaults.standard.set(url.absoluteString, forKey: "lastServerURL")
+      UserDefaults.standard.set(username, forKey: "lastUsername")
+      await adopt(newSession)
+      Task { await refreshLibrary() }
+    } catch {
+      loginError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+  }
+
+  func signOut() async {
+    await client.clearSession()
+    await downloadManager?.configure(session: nil)
+    await sessionStore.clear()
+    session = nil
+    loginError = nil
+    selectedItem = nil
+    phase = .loggedOut
+  }
+
+  /// A 401 from any API call: drop credentials, keep cached data and downloads.
+  func handleUnauthorized() async {
+    await client.clearSession()
+    await downloadManager?.configure(session: nil)
+    await sessionStore.clear()
+    session = nil
+    selectedItem = nil
+    loginError = "Your Jellyfin session expired; sign in again."
+    phase = .loggedOut
+  }
+
+  private func adopt(_ newSession: JellyfinSession) async {
+    session = newSession
+    await client.setSession(newSession)
+    await imageCache.configure(
+      baseURL: newSession.serverURL,
+      token: newSession.token,
+      deviceId: newSession.deviceId
+    )
+    await downloadManager?.configure(session: newSession)
+    phase = .loggedIn
+    await loadCachedLibrary()
+  }
+
+  // MARK: - Library
+
+  func loadCachedLibrary() async {
+    guard let libraryStore else { return }
+    library = try? await libraryStore.snapshot()
+    pendingCount = (try? await libraryStore.pendingCount()) ?? 0
+  }
+
+  func refreshLibrary() async {
+    guard let libraryStore, session != nil, !isSyncing else { return }
+    isSyncing = true
+    defer { isSyncing = false }
+
+    do {
+      _ = try await libraryService.syncAll(api: client, store: libraryStore)
+      isOnline = true
+      syncedAt = Date()
+      await loadCachedLibrary()
+      await downloadManager?.serverBecameReachable()
+      await flushOutbox()
+    } catch let error as JellyfinError {
+      if case .unauthorized = error {
+        await handleUnauthorized()
+      } else {
+        isOnline = false
+      }
+    } catch {
+      isOnline = false
+    }
+  }
+
+  func openDetail(_ item: MediaItem) {
+    selectedItem = item
+  }
+
+  func closeDetail() {
+    selectedItem = nil
+    Task { await loadCachedLibrary() }
+  }
+
+  // MARK: - Playback
+
+  func play(_ item: MediaItem, resume: Bool = true) {
+    guard let playback, let session else { return }
+    selectedItem = nil
+    playback.start(item: item, session: session, resume: resume)
+  }
+
+  // MARK: - Outbox
+
+  func flushOutbox() async {
+    guard let progressSync, session != nil, isOnline else { return }
+    if let retryAt = outboxRetryAt, Date() < retryAt { return }
+
+    let result = await progressSync.flushIfNeeded()
+    switch result {
+    case .success:
+      outboxBackoffStep = 0
+      outboxRetryAt = nil
+      await loadCachedLibrary()
+    case .unauthorized:
+      await handleUnauthorized()
+    case .failed:
+      let delays: [TimeInterval] = [5, 15, 30, 60]
+      let delay = delays[min(outboxBackoffStep, delays.count - 1)]
+      outboxBackoffStep += 1
+      outboxRetryAt = Date().addingTimeInterval(delay)
+    }
+  }
+
+  private func startOutboxTimer() {
+    guard outboxTimer == nil else { return }
+    outboxTimer = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(30))
+        guard let self else { return }
+        if self.pendingCount > 0 && self.isOnline {
+          await self.flushOutbox()
+        }
+      }
+    }
+  }
+
+  private func installObservers() {
+    guard observers.isEmpty else { return }
+    let center = NotificationCenter.default
+    observers.append(
+      center.addObserver(
+        forName: NSApplication.didBecomeActiveNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        Task { @MainActor in
+          guard let self, self.pendingCount > 0 else { return }
+          await self.flushOutbox()
+        }
+      }
+    )
+    observers.append(
+      center.addObserver(
+        forName: NSApplication.willTerminateNotification,
+        object: nil,
+        queue: .main
+      ) { [weak self] _ in
+        MainActor.assumeIsolated {
+          self?.playback?.persistForTermination()
+        }
+      }
+    )
+  }
+
+  // MARK: - Downloads
+
+  private func startDownloadObservation() {
+    guard !observingDownloads, let downloadManager else { return }
+    observingDownloads = true
+    Task { [weak self] in
+      for await snapshots in await downloadManager.updates() {
+        guard let self else { return }
+        self.downloads = snapshots
+      }
+    }
+  }
+
+  func downloadSnapshot(for itemId: String) -> DownloadSnapshot? {
+    downloads.first { $0.itemId == itemId }
+  }
+
+  func enqueueDownload(_ item: MediaItem) {
+    Task { await downloadManager?.enqueue(item: item) }
+  }
+
+  func pauseDownload(_ itemId: String) {
+    Task { await downloadManager?.pause(itemId: itemId) }
+  }
+
+  func resumeDownload(_ itemId: String) {
+    Task { await downloadManager?.resume(itemId: itemId) }
+  }
+
+  func deleteDownload(_ itemId: String) {
+    Task { await downloadManager?.delete(itemId: itemId) }
+  }
+
+  // MARK: - Reachability
+
+  private func startPathMonitor() {
+    guard pathMonitor == nil else { return }
+    let monitor = NWPathMonitor()
+    monitor.pathUpdateHandler = { [weak self] path in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        if path.status == .satisfied {
+          await self.refreshLibrary()
+        } else {
+          self.isOnline = false
+        }
+      }
+    }
+    monitor.start(queue: DispatchQueue(label: "in.melv.starr.path"))
+    pathMonitor = monitor
+  }
+}
