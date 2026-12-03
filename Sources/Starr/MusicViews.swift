@@ -11,6 +11,7 @@ private enum MusicPage: Hashable {
 struct MusicView: View {
   @EnvironmentObject private var app: AppModel
   let searchText: String
+  @Binding var requestedAlbumId: String?
   @State private var page: MusicPage = .library
   @State private var browseArtists = false
 
@@ -33,9 +34,17 @@ struct MusicView: View {
         artistAlbums(name)
       }
     }
+    .onAppear(perform: consumeAlbumRequest)
+    .onChange(of: requestedAlbumId) { _, _ in consumeAlbumRequest() }
     .onChange(of: searchText) { _, _ in
       if !query.isEmpty { page = .library }
     }
+  }
+
+  private func consumeAlbumRequest() {
+    guard let id = requestedAlbumId else { return }
+    requestedAlbumId = nil
+    page = .album(id)
   }
 
   private var library: some View {
@@ -43,6 +52,13 @@ struct MusicView: View {
       VStack(alignment: .leading, spacing: 20) {
         Text("Music")
           .font(.largeTitle.bold())
+
+        if query.isEmpty {
+          let recentAlbums = recentlyAdded(app.library?.albums ?? [])
+          if !recentAlbums.isEmpty {
+            AlbumRow(title: "Recently Added", albums: recentAlbums) { page = .album($0.id) }
+          }
+        }
 
         Picker("Browse", selection: $browseArtists) {
           Text("Albums").tag(false)
@@ -78,10 +94,7 @@ struct MusicView: View {
   private var matchingAlbums: [MediaItem] {
     let albums = app.library?.albums ?? []
     guard !query.isEmpty else { return albums }
-    return albums.filter { album in
-      album.name.localizedCaseInsensitiveContains(query)
-        || album.albumArtist?.localizedCaseInsensitiveContains(query) == true
-    }
+    return albums.filter { albumMatches($0, query) }
   }
 
   private var matchingArtists: [String] {
@@ -170,7 +183,7 @@ struct MusicView: View {
   }
 }
 
-private struct AlbumCard: View {
+struct AlbumCard: View {
   @EnvironmentObject private var app: AppModel
   let album: MediaItem
   let onOpen: () -> Void
@@ -246,6 +259,28 @@ private struct AlbumCard: View {
         .foregroundStyle(.white)
     }
     .buttonStyle(.plain)
+  }
+}
+
+/// A titled horizontal shelf of albums. Callers show it only when there is something to display.
+struct AlbumRow: View {
+  let title: String
+  let albums: [MediaItem]
+  let onOpen: (MediaItem) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text(title)
+        .font(.title2.bold())
+      ScrollView(.horizontal, showsIndicators: false) {
+        LazyHStack(alignment: .top, spacing: 16) {
+          ForEach(albums) { album in
+            AlbumCard(album: album) { onOpen(album) }
+          }
+        }
+        .padding(.vertical, 2)
+      }
+    }
   }
 }
 

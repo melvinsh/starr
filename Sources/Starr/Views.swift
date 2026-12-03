@@ -22,6 +22,22 @@ private func seriesMatches(_ series: MediaItem, _ query: String, _ library: Libr
   return false
 }
 
+/// Newest first, with an alphabetical tie-break so equal or missing dates keep a stable order.
+func recentlyAdded(_ items: [MediaItem], limit: Int = 20) -> [MediaItem] {
+  let sorted = items.sorted { first, second in
+    let firstDate = first.dateCreated ?? ""
+    let secondDate = second.dateCreated ?? ""
+    if firstDate != secondDate { return firstDate > secondDate }
+    return first.sortName.localizedCaseInsensitiveCompare(second.sortName) == .orderedAscending
+  }
+  return Array(sorted.prefix(limit))
+}
+
+func albumMatches(_ album: MediaItem, _ query: String) -> Bool {
+  album.name.localizedCaseInsensitiveContains(query)
+    || album.albumArtist?.localizedCaseInsensitiveContains(query) == true
+}
+
 func albumArtwork(_ item: MediaItem, library: LibrarySnapshot?) -> (id: String, tag: String?) {
   if item.type == .musicAlbum {
     return (item.id, item.imageTag)
@@ -138,12 +154,23 @@ struct PosterCard: View {
   var width: CGFloat = 160
   var height: CGFloat = 240
   var expands: Bool = false
+  /// 16:9 still, used for Continue Watching. Status stays in the top corner; actions sit along the bottom.
+  var landscape: Bool = false
   var allowsMarkSeen: Bool = false
   var onTap: (() -> Void)? = nil
   @State private var hovered = false
 
+  private var cardWidth: CGFloat { landscape ? 300 : width }
+  private var cardHeight: CGFloat { landscape ? 169 : height }
+
   private var artwork: (id: String, tag: String?) {
-    posterArtwork(item, library: app.library)
+    if landscape {
+      if item.type == .episode, let tag = item.imageTag, !tag.isEmpty {
+        return (item.id, tag)
+      }
+      return backdropArtwork(item, library: app.library)
+    }
+    return posterArtwork(item, library: app.library)
   }
 
   private var canDownload: Bool {
@@ -177,16 +204,22 @@ struct PosterCard: View {
   }
 
   var body: some View {
-    ZStack(alignment: .topLeading) {
-      Button {
-        if let onTap {
-          onTap()
-        } else {
-          app.openDetail(item)
-        }
-      } label: {
-        VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 6) {
+      ZStack(alignment: .bottomLeading) {
+        Button(action: open) {
           artworkView
+        }
+        .buttonStyle(.plain)
+
+        if hovered && hasHoverActions {
+          hoverActions
+            .padding(8)
+            .padding(.bottom, progress > 0 ? 14 : 0)
+        }
+      }
+
+      Button(action: open) {
+        VStack(alignment: .leading, spacing: 6) {
           Text(item.name)
             .font(.callout)
             .lineLimit(2)
@@ -202,47 +235,62 @@ struct PosterCard: View {
               .hidden()
           }
         }
-        .frame(width: expands ? nil : width, alignment: .leading)
-        .frame(maxWidth: expands ? .infinity : nil, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-
-      if hovered {
-        VStack(alignment: .leading, spacing: 6) {
-          if canDownload && !app.isFullyDownloaded(item) {
-            hoverAction("Download", systemImage: "arrow.down") {
-              app.download(item)
-            }
-            .accessibilityLabel("Download")
-          }
-          if app.hasDownload(item) {
-            hoverAction("Remove", systemImage: "trash") {
-              app.removeDownload(item)
-            }
-            .accessibilityLabel("Remove download")
-          }
-          if allowsMarkSeen && !item.userData.played {
-            hoverAction("Seen", systemImage: "eye") {
-              app.markSeen(item)
-            }
-            .accessibilityLabel("Mark as seen")
-          }
-          if item.userData.played, item.type == .movie || item.type == .episode {
-            hoverAction("Unseen", systemImage: "eye.slash") {
-              app.markUnseen(item)
-            }
-            .accessibilityLabel("Mark as unseen")
-          }
-        }
-        .padding(8)
-      }
     }
+    .frame(width: expands ? nil : cardWidth, alignment: .leading)
+    .frame(maxWidth: expands ? .infinity : nil, alignment: .leading)
     .scaleEffect(hovered ? 1.03 : 1)
     .zIndex(hovered ? 1 : 0)
     .onHover { hovering in
       withAnimation(.easeOut(duration: 0.16)) {
         hovered = hovering
+      }
+    }
+  }
+
+  private func open() {
+    if let onTap {
+      onTap()
+    } else {
+      app.openDetail(item)
+    }
+  }
+
+  private var hasHoverActions: Bool {
+    (canDownload && !app.isFullyDownloaded(item))
+      || app.hasDownload(item)
+      || (allowsMarkSeen && !item.userData.played)
+      || (item.userData.played && (item.type == .movie || item.type == .episode))
+  }
+
+  private var hoverActions: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if canDownload && !app.isFullyDownloaded(item) {
+        hoverAction("Download", systemImage: "arrow.down") {
+          app.download(item)
+        }
+        .accessibilityLabel("Download")
+      }
+      if app.hasDownload(item) {
+        hoverAction("Remove", systemImage: "trash") {
+          app.removeDownload(item)
+        }
+        .accessibilityLabel("Remove download")
+      }
+      if allowsMarkSeen && !item.userData.played {
+        hoverAction("Seen", systemImage: "eye") {
+          app.markSeen(item)
+        }
+        .accessibilityLabel("Mark as seen")
+      }
+      if item.userData.played, item.type == .movie || item.type == .episode {
+        hoverAction("Unseen", systemImage: "eye.slash") {
+          app.markUnseen(item)
+        }
+        .accessibilityLabel("Mark as unseen")
       }
     }
   }
@@ -253,7 +301,7 @@ struct PosterCard: View {
         itemId: artwork.id,
         tag: artwork.tag,
         kind: .primary,
-        maxWidth: 400
+        maxWidth: landscape ? 800 : 400
       )
       if progress > 0 {
         progressBar
@@ -274,9 +322,9 @@ struct PosterCard: View {
 
     return Group {
       if expands {
-        stack.aspectRatio(2 / 3, contentMode: .fit)
+        stack.aspectRatio(landscape ? 16 / 9 : 2 / 3, contentMode: .fit)
       } else {
-        stack.frame(width: width, height: height)
+        stack.frame(width: cardWidth, height: cardHeight)
       }
     }
   }
@@ -313,12 +361,45 @@ struct PosterCard: View {
   }
 }
 
-// MARK: - Home
+// MARK: - Shared rows
 
-struct HomeView: View {
+/// A titled horizontal shelf. Callers show it only when there is something to display.
+struct MediaRow: View {
+  let title: String
+  let items: [MediaItem]
+  var landscape: Bool = false
+  var allowsMarkSeen: Bool = false
+  let onTap: (MediaItem) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text(title)
+        .font(.title2.bold())
+      ScrollView(.horizontal, showsIndicators: false) {
+        LazyHStack(alignment: .top, spacing: 16) {
+          ForEach(items) { item in
+            PosterCard(
+              item: item,
+              landscape: landscape,
+              allowsMarkSeen: allowsMarkSeen || item.type == .movie
+            ) {
+              onTap(item)
+            }
+          }
+        }
+        .padding(.vertical, 2)
+      }
+    }
+  }
+}
+
+// MARK: - Overview
+
+struct OverviewView: View {
   @EnvironmentObject private var app: AppModel
   let searchText: String
   var onOpenSeries: (MediaItem) -> Void = { _ in }
+  var onOpenAlbum: (MediaItem) -> Void = { _ in }
 
   private var query: String {
     searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -327,7 +408,7 @@ struct HomeView: View {
   /// No cached movies or shows yet. A sync in progress, or a failed sync, should not look like an empty shelf.
   private var libraryIsEmpty: Bool {
     guard let library = app.library else { return true }
-    return library.movies.isEmpty && library.series.isEmpty
+    return library.movies.isEmpty && library.series.isEmpty && library.albums.isEmpty
       && library.continueWatching.isEmpty && library.recent.isEmpty
   }
 
@@ -356,7 +437,7 @@ struct HomeView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 32) {
-        Text("Home")
+        Text("Overview")
           .font(.largeTitle.bold())
 
         if libraryIsEmpty && app.isSyncing {
@@ -378,11 +459,9 @@ struct HomeView: View {
           }
         } else if let library = app.library {
           if query.isEmpty {
-            mediaRow("Continue Watching", items: library.continueWatching, allowsMarkSeen: true)
-            mediaRow("Recently Added", items: library.recent)
+            shelves(library)
           } else {
-            mediaRow("Movies", items: library.movies.filter { matches($0, query) })
-            mediaRow("Shows", items: library.series.filter { seriesMatches($0, query, library) })
+            searchResults(library)
           }
         } else {
           ProgressView("Loading library…")
@@ -394,33 +473,85 @@ struct HomeView: View {
     }
   }
 
-  private func mediaRow(_ title: String, items: [MediaItem], allowsMarkSeen: Bool = false) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text(title)
-        .font(.title2.bold())
-      if items.isEmpty {
-        Text(searchText.isEmpty ? "Nothing here yet." : "No matches.")
-          .foregroundStyle(.secondary)
-          .padding(.vertical, 24)
+  private func shelves(_ library: LibrarySnapshot) -> some View {
+    let continueWatching = library.continueWatching
+    let recentMovies = recentlyAdded(library.movies)
+    let recentShows = recentlyAdded(library.episodesBySeason.values.flatMap { $0 })
+    let recentAlbums = recentlyAdded(library.albums)
+
+    return Group {
+      if continueWatching.isEmpty && recentMovies.isEmpty && recentShows.isEmpty && recentAlbums.isEmpty {
+        ContentUnavailableView(
+          "Nothing here yet",
+          systemImage: "square.grid.2x2",
+          description: Text("Movies, shows, and music appear here after the first sync.")
+        )
+        .frame(maxWidth: .infinity, minHeight: 280)
       } else {
-        ScrollView(.horizontal, showsIndicators: false) {
-          LazyHStack(alignment: .top, spacing: 16) {
-            ForEach(items) { item in
-              PosterCard(
-                item: item,
-                allowsMarkSeen: allowsMarkSeen || item.type == .movie
-              ) {
-                if item.type == .series {
-                  onOpenSeries(item)
-                } else {
-                  app.openDetail(item)
-                }
-              }
+        VStack(alignment: .leading, spacing: 32) {
+          if !continueWatching.isEmpty {
+            MediaRow(
+              title: "Continue Watching",
+              items: continueWatching,
+              landscape: true,
+              allowsMarkSeen: true,
+              onTap: openOverviewItem
+            )
+          }
+          if !recentMovies.isEmpty {
+            MediaRow(title: "Recently Added Movies", items: recentMovies) {
+              app.openDetail($0)
             }
           }
-          .padding(.vertical, 2)
+          if !recentShows.isEmpty {
+            MediaRow(title: "Recently Added Shows", items: recentShows, landscape: true) {
+              app.openDetail($0)
+            }
+          }
+          if !recentAlbums.isEmpty {
+            AlbumRow(title: "Recently Added Music", albums: recentAlbums, onOpen: onOpenAlbum)
+          }
         }
       }
+    }
+  }
+
+  private func searchResults(_ library: LibrarySnapshot) -> some View {
+    let movies = library.movies.filter { matches($0, query) }
+    let shows = library.series.filter { seriesMatches($0, query, library) }
+    let albums = library.albums.filter { albumMatches($0, query) }
+
+    return Group {
+      if movies.isEmpty && shows.isEmpty && albums.isEmpty {
+        ContentUnavailableView(
+          "No matches",
+          systemImage: "magnifyingglass",
+          description: Text("Try another search.")
+        )
+        .frame(maxWidth: .infinity, minHeight: 280)
+      } else {
+        VStack(alignment: .leading, spacing: 32) {
+          if !movies.isEmpty {
+            MediaRow(title: "Movies", items: movies) {
+              app.openDetail($0)
+            }
+          }
+          if !shows.isEmpty {
+            MediaRow(title: "Shows", items: shows, onTap: onOpenSeries)
+          }
+          if !albums.isEmpty {
+            AlbumRow(title: "Music", albums: albums, onOpen: onOpenAlbum)
+          }
+        }
+      }
+    }
+  }
+
+  private func openOverviewItem(_ item: MediaItem) {
+    if item.type == .series {
+      onOpenSeries(item)
+    } else {
+      app.openDetail(item)
     }
   }
 }
@@ -431,6 +562,14 @@ struct MoviesView: View {
   @EnvironmentObject private var app: AppModel
   let searchText: String
 
+  private var query: String {
+    searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var continueWatching: [MediaItem] {
+    (app.library?.continueWatching ?? []).filter { $0.type == .movie }
+  }
+
   private var items: [MediaItem] {
     (app.library?.movies ?? []).filter { matches($0, searchText) }
   }
@@ -440,6 +579,17 @@ struct MoviesView: View {
       VStack(alignment: .leading, spacing: 20) {
         Text("Movies")
           .font(.largeTitle.bold())
+
+        if query.isEmpty && !continueWatching.isEmpty {
+          MediaRow(
+            title: "Continue Watching",
+            items: continueWatching,
+            landscape: true,
+            allowsMarkSeen: true
+          ) {
+            app.openDetail($0)
+          }
+        }
 
         if items.isEmpty {
           ContentUnavailableView(
@@ -474,10 +624,18 @@ struct ShowsView: View {
   @Binding var requestedSeriesId: String?
   @State private var selectedSeriesId: String?
 
+  private var query: String {
+    searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  private var continueWatching: [MediaItem] {
+    (app.library?.continueWatching ?? []).filter { $0.type == .episode }
+  }
+
   private var items: [MediaItem] {
     let series = app.library?.series ?? []
-    guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return series }
-    return series.filter { seriesMatches($0, searchText, app.library) }
+    guard !query.isEmpty else { return series }
+    return series.filter { seriesMatches($0, query, app.library) }
   }
 
   var body: some View {
@@ -491,6 +649,21 @@ struct ShowsView: View {
           VStack(alignment: .leading, spacing: 20) {
             Text("Shows")
               .font(.largeTitle.bold())
+
+            if query.isEmpty && !continueWatching.isEmpty {
+              MediaRow(
+                title: "Continue Watching",
+                items: continueWatching,
+                landscape: true,
+                allowsMarkSeen: true
+              ) { episode in
+                if let seriesId = episode.seriesId {
+                  selectedSeriesId = seriesId
+                } else {
+                  app.openDetail(episode)
+                }
+              }
+            }
 
             if items.isEmpty {
               ContentUnavailableView(

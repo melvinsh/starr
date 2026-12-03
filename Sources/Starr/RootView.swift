@@ -2,7 +2,7 @@ import StarrCore
 import SwiftUI
 
 enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
-  case home
+  case overview
   case movies
   case shows
   case music
@@ -12,7 +12,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 
   var title: String {
     switch self {
-    case .home: return "Home"
+    case .overview: return "Overview"
     case .movies: return "Movies"
     case .shows: return "Shows"
     case .music: return "Music"
@@ -22,7 +22,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 
   var systemImage: String {
     switch self {
-    case .home: return "house"
+    case .overview: return "square.grid.2x2"
     case .movies: return "film"
     case .shows: return "tv"
     case .music: return "music.note"
@@ -33,8 +33,9 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 
 struct RootView: View {
   @EnvironmentObject private var app: AppModel
-  @State private var section: SidebarSection = .home
+  @State private var section: SidebarSection = .overview
   @State private var requestedSeriesId: String?
+  @State private var requestedAlbumId: String? = nil
   @State private var searchText = ""
 
   /// Keeps a row highlighted. A plain optional selection clears itself when the current row is clicked.
@@ -121,7 +122,7 @@ struct RootView: View {
 
   private func count(for section: SidebarSection) -> Int? {
     switch section {
-    case .home: return nil
+    case .overview: return nil
     case .movies: return app.library?.movies.count
     case .shows: return app.library?.series.count
     case .music:
@@ -184,17 +185,24 @@ struct RootView: View {
   @ViewBuilder
   private var detail: some View {
     switch section {
-    case .home:
-      HomeView(searchText: searchText) { series in
-        requestedSeriesId = series.id
-        section = .shows
-      }
+    case .overview:
+      OverviewView(
+        searchText: searchText,
+        onOpenSeries: { series in
+          requestedSeriesId = series.id
+          section = .shows
+        },
+        onOpenAlbum: { album in
+          requestedAlbumId = album.id
+          section = .music
+        }
+      )
     case .movies:
       MoviesView(searchText: searchText)
     case .shows:
       ShowsView(searchText: searchText, requestedSeriesId: $requestedSeriesId)
     case .music:
-      MusicView(searchText: searchText)
+      MusicView(searchText: searchText, requestedAlbumId: $requestedAlbumId)
     case .downloads:
       DownloadsView(searchText: searchText)
     }
