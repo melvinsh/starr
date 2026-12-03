@@ -10,6 +10,12 @@
 	<string>Starr</string>
 	<key>CFBundleDisplayName</key>
 	<string>Starr</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Melvin Lammerts</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

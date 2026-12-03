@@ -1,3 +1,4 @@
+import AppKit
 import StarrCore
 import SwiftUI
 
@@ -14,6 +15,9 @@ struct LoginView: View {
   var body: some View {
     VStack(spacing: 20) {
       VStack(spacing: 6) {
+        Image(nsImage: NSApp.applicationIconImage)
+          .resizable()
+          .frame(width: 72, height: 72)
         Text("Starr")
           .font(.system(size: 40, weight: .bold, design: .rounded))
         Text("Offline-first Jellyfin")
