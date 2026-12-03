@@ -1,4 +1,5 @@
 import AetherEngine
+import AppKit
 import Network
 import StarrCore
 import SwiftUI
@@ -47,6 +48,7 @@ final class AppModel: ObservableObject {
   private var outboxTimer: Task<Void, Never>?
   private var observers: [NSObjectProtocol] = []
   private var pathMonitor: NWPathMonitor?
+  private var spaceKeyMonitor: Any?
 
   init() {
     var engineError: String?
@@ -96,6 +98,7 @@ final class AppModel: ObservableObject {
     music = engine.map { MusicPlayer(engine: $0, downloadManager: downloadManager) }
 
     wirePlayback()
+    installSpaceKeyMonitor()
   }
 
   private func wirePlayback() {
@@ -300,6 +303,39 @@ final class AppModel: ObservableObject {
       shuffled: shuffled,
       isOnline: { [weak self] in self?.isOnline ?? false }
     )
+  }
+
+  // MARK: - Global playback key
+
+  /// Space pauses or resumes music from anywhere in the window. The video player owns its own
+  /// space key, and text fields keep their keystrokes.
+  private func installSpaceKeyMonitor() {
+    guard spaceKeyMonitor == nil else { return }
+    spaceKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self else { return event }
+      let handled = MainActor.assumeIsolated {
+        self.handleSpaceKey(event)
+      }
+      return handled ? nil : event
+    }
+  }
+
+  private func handleSpaceKey(_ event: NSEvent) -> Bool {
+    guard event.keyCode == 49 else { return false }
+    guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+    guard !isTextInputFocused else { return false }
+    guard !playerVisible, let music, music.current != nil else { return false }
+    if !event.isARepeat {
+      music.togglePlayPause()
+    }
+    return true
+  }
+
+  private var isTextInputFocused: Bool {
+    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+    if responder is NSTextView { return true }
+    if let field = responder as? NSTextField, field.isEditable { return true }
+    return false
   }
 
   // MARK: - Outbox
