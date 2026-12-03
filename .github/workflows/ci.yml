@@ -15,10 +15,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Select newest Xcode
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$XCODE_APP" ]; then XCODE_APP=/Applications/Xcode.app; fi
-          echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
-          "$XCODE_APP/Contents/Developer/usr/bin/swift" --version
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          for CANDIDATE in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -Vr); do
+            if [ -x "$CANDIDATE/Contents/Developer/usr/bin/swift" ]; then
+              echo "DEVELOPER_DIR=$CANDIDATE/Contents/Developer" >> "$GITHUB_ENV"
+              echo "Using $CANDIDATE"
+              "$CANDIDATE/Contents/Developer/usr/bin/swift" --version
+              exit 0
+            fi
+          done
+          echo "No Xcode with a Swift toolchain found; using the image default"
+          xcode-select -p
+          xcrun swift --version
       - name: Build
         run: make build
       - name: Test
