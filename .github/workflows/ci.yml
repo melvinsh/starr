@@ -17,10 +17,11 @@ jobs:
         run: |
           ls -d /Applications/Xcode*.app 2>/dev/null || true
           for CANDIDATE in $(ls -d /Applications/Xcode*.app 2>/dev/null | sort -Vr); do
-            if [ -x "$CANDIDATE/Contents/Developer/usr/bin/swift" ]; then
-              echo "DEVELOPER_DIR=$CANDIDATE/Contents/Developer" >> "$GITHUB_ENV"
+            DEVELOPER="$CANDIDATE/Contents/Developer"
+            if [ -x "$DEVELOPER/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift" ]; then
+              echo "DEVELOPER_DIR=$DEVELOPER" >> "$GITHUB_ENV"
               echo "Using $CANDIDATE"
-              "$CANDIDATE/Contents/Developer/usr/bin/swift" --version
+              DEVELOPER_DIR="$DEVELOPER" /usr/bin/xcrun --sdk macosx swift --version
               exit 0
             fi
           done
