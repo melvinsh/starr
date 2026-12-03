@@ -30,8 +30,19 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 
 struct RootView: View {
   @EnvironmentObject private var app: AppModel
-  @State private var section: SidebarSection? = .home
+  @State private var section: SidebarSection = .home
+  @State private var requestedSeriesId: String?
   @State private var searchText = ""
+
+  /// Keeps a row highlighted. A plain optional selection clears itself when the current row is clicked.
+  private var sectionSelection: Binding<SidebarSection?> {
+    Binding(
+      get: { section },
+      set: { newValue in
+        if let newValue { section = newValue }
+      }
+    )
+  }
 
   var body: some View {
     Group {
@@ -64,8 +75,9 @@ struct RootView: View {
       }
       .frame(minWidth: 860, minHeight: 600)
     }
+    .toolbar(app.playerVisible ? .hidden : .automatic, for: .windowToolbar)
     .overlay {
-      if let playback = app.playback, playback.presentedItem != nil {
+      if app.playerVisible, let playback = app.playback, playback.presentedItem != nil {
         PlayerView(playback: playback)
           .environmentObject(app)
       }
@@ -73,7 +85,7 @@ struct RootView: View {
   }
 
   private var sidebar: some View {
-    List(selection: $section) {
+    List(selection: sectionSelection) {
       Section {
         ForEach(SidebarSection.allCases) { item in
           sidebarRow(item)
@@ -104,7 +116,9 @@ struct RootView: View {
     case .home: return nil
     case .movies: return app.library?.movies.count
     case .shows: return app.library?.series.count
-    case .downloads: return nil
+    case .downloads:
+      let count = app.downloads.count
+      return count > 0 ? count : nil
     }
   }
 
@@ -112,7 +126,7 @@ struct RootView: View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 6) {
         Circle()
-          .fill(app.isOnline ? Color.green : Color.orange)
+          .fill(app.pathOnline && app.isOnline ? Color.green : Color.orange)
           .frame(width: 8, height: 8)
         Text(statusText)
           .font(.caption)
@@ -139,9 +153,10 @@ struct RootView: View {
           Label(app.userName, systemImage: "person.crop.circle")
             .labelStyle(.titleAndIcon)
             .font(.caption)
+            .lineLimit(1)
         }
         .menuStyle(.borderlessButton)
-        .fixedSize()
+        .frame(maxWidth: 120)
       }
     }
     .padding(10)
@@ -149,20 +164,24 @@ struct RootView: View {
   }
 
   private var statusText: String {
-    if !app.isOnline { return "Offline" }
+    if !app.pathOnline { return "Offline" }
+    if !app.isOnline { return "Can't reach server" }
     if app.pendingCount > 0 { return "\(app.pendingCount) pending" }
     return "Synced"
   }
 
   @ViewBuilder
   private var detail: some View {
-    switch section ?? .home {
+    switch section {
     case .home:
-      HomeView(searchText: searchText)
+      HomeView(searchText: searchText) { series in
+        requestedSeriesId = series.id
+        section = .shows
+      }
     case .movies:
       MoviesView(searchText: searchText)
     case .shows:
-      ShowsView(searchText: searchText)
+      ShowsView(searchText: searchText, requestedSeriesId: $requestedSeriesId)
     case .downloads:
       DownloadsView(searchText: searchText)
     }

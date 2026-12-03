@@ -17,6 +17,7 @@ final class PlaybackController: ObservableObject {
   @Published private(set) var isLocalPlayback = false
 
   var onProgressChanged: (@MainActor () -> Void)?
+  var onClosed: (@MainActor () -> Void)?
   var onNetworkStatus: (@MainActor (Bool) -> Void)?
   var onUnauthorized: (@MainActor () -> Void)?
 
@@ -327,6 +328,7 @@ final class PlaybackController: ObservableObject {
     presentedItem = nil
     loadError = nil
     playSessionId = nil
+    onClosed?()
     onProgressChanged?()
   }
 

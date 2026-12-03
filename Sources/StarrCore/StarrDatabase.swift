@@ -47,6 +47,9 @@ public final class StarrDatabase: Sendable {
         CREATE INDEX idx_userdata_pending ON userData(pending);
         """)
     }
+    migrator.registerMigration("v2-download-auto-resume") { db in
+      try db.execute(sql: "ALTER TABLE download ADD COLUMN autoResume INTEGER NOT NULL DEFAULT 0")
+    }
     return migrator
   }
 }

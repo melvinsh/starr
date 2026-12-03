@@ -15,9 +15,11 @@ final class AppModel: ObservableObject {
   @Published var isLoggingIn = false
   @Published var loginError: String?
   @Published var isOnline = true
+  @Published var pathOnline = true
   @Published var pendingCount = 0
   @Published var library: LibrarySnapshot?
   @Published var selectedItem: MediaItem?
+  @Published private(set) var playerVisible = false
   @Published var isSyncing = false
   @Published private(set) var syncedAt: Date?
 
@@ -99,6 +101,9 @@ final class AppModel: ObservableObject {
       guard let self else { return }
       Task { await self.loadCachedLibrary() }
     }
+    playback?.onClosed = { [weak self] in
+      self?.playerVisible = false
+    }
     playback?.onNetworkStatus = { [weak self] online in
       self?.isOnline = online
     }
@@ -166,6 +171,7 @@ final class AppModel: ObservableObject {
   }
 
   func signOut() async {
+    playback?.close()
     await client.clearSession()
     await downloadManager?.configure(session: nil)
     await sessionStore.clear()
@@ -177,6 +183,7 @@ final class AppModel: ObservableObject {
 
   /// A 401 from any API call: drop credentials, keep cached data and downloads.
   func handleUnauthorized() async {
+    playback?.close()
     await client.clearSession()
     await downloadManager?.configure(session: nil)
     await sessionStore.clear()
@@ -249,6 +256,7 @@ final class AppModel: ObservableObject {
     guard let playback, let session else { return }
     selectedItem = nil
     playback.start(item: item, session: session, resume: resume)
+    playerVisible = true
   }
 
   // MARK: - Outbox
@@ -356,8 +364,10 @@ final class AppModel: ObservableObject {
       Task { @MainActor [weak self] in
         guard let self else { return }
         if path.status == .satisfied {
+          self.pathOnline = true
           await self.refreshLibrary()
         } else {
+          self.pathOnline = false
           self.isOnline = false
         }
       }

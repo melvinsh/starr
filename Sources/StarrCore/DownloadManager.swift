@@ -19,6 +19,9 @@ public struct DownloadSnapshot: Sendable, Identifiable, Hashable {
   public var mediaPath: String?
   public var subtitlePaths: [Int: String]
   public var error: String?
+  /// Set for an interrupted or retryable download. A pause the user asked for stays false,
+  /// so coming back online does not start it again.
+  public var autoResume: Bool
   public var createdAt: Date
   public var updatedAt: Date
 
@@ -37,6 +40,7 @@ public struct DownloadSnapshot: Sendable, Identifiable, Hashable {
     mediaPath: String? = nil,
     subtitlePaths: [Int: String] = [:],
     error: String? = nil,
+    autoResume: Bool = false,
     createdAt: Date = Date(),
     updatedAt: Date = Date()
   ) {
@@ -47,6 +51,7 @@ public struct DownloadSnapshot: Sendable, Identifiable, Hashable {
     self.mediaPath = mediaPath
     self.subtitlePaths = subtitlePaths
     self.error = error
+    self.autoResume = autoResume
     self.createdAt = createdAt
     self.updatedAt = updatedAt
   }
@@ -129,6 +134,7 @@ public actor DownloadManager {
           mediaPath: record.mediaPath,
           subtitlePaths: record.subtitlePaths,
           error: record.error,
+          autoResume: true,
           createdAt: record.createdAt
         )
       )
@@ -142,7 +148,10 @@ public actor DownloadManager {
     do {
       try await db.pool.write { database in
         try database.execute(
-          sql: "UPDATE download SET state = 'queued', updatedAt = ? WHERE state = 'paused'",
+          sql: """
+            UPDATE download SET state = 'queued', updatedAt = ?
+            WHERE state = 'paused' AND autoResume = 1
+            """,
           arguments: [Date().timeIntervalSince1970]
         )
       }
@@ -177,6 +186,7 @@ public actor DownloadManager {
     operations[itemId]?.cancel()
     if running[itemId] == nil, var record = try? await load(itemId: itemId) {
       record.state = .paused
+      record.autoResume = false
       record.bytesDownloaded = mediaFileSize(itemId: itemId, container: record.mediaPath.map { ($0 as NSString).pathExtension })
       record.updatedAt = Date()
       try? await save(record)
@@ -317,7 +327,7 @@ public actor DownloadManager {
         await pump()
         return
       case .paused(let bytes):
-        await markPaused(item.id, bytes: bytes, error: nil)
+        await markPaused(item.id, bytes: bytes, error: nil, autoResume: false)
         await emit()
         await pump()
         return
@@ -328,7 +338,12 @@ public actor DownloadManager {
         return
       case .failed(let message, let retryable, let unauthorized):
         if retryable {
-          await markPaused(item.id, bytes: fileSize(mediaURL), error: unauthorized ? "Sign in again to finish this download." : message)
+          await markPaused(
+            item.id,
+            bytes: fileSize(mediaURL),
+            error: unauthorized ? "Sign in again to finish this download." : message,
+            autoResume: true
+          )
         } else {
           try? FileManager.default.removeItem(at: mediaURL)
           await markFailed(item.id, message: message)
@@ -390,11 +405,12 @@ public actor DownloadManager {
     await emit()
   }
 
-  private func markPaused(_ itemId: String, bytes: Int64, error: String?) async {
+  private func markPaused(_ itemId: String, bytes: Int64, error: String?, autoResume: Bool) async {
     guard var record = try? await load(itemId: itemId) else { return }
     record.state = .paused
     record.bytesDownloaded = bytes
     record.error = error
+    record.autoResume = autoResume
     record.updatedAt = Date()
     try? await save(record)
   }
@@ -422,6 +438,7 @@ public actor DownloadManager {
     let mediaPath: String?
     let subtitlePathsJSON: String?
     let error: String?
+    let autoResume: Bool
     let createdAt: Double
     let updatedAt: Double
   }
@@ -431,7 +448,7 @@ public actor DownloadManager {
     let rows = try await db.pool.read { database in
       try Row.fetchAll(database, sql: """
         SELECT itemId, state, bytesDownloaded, totalBytes, mediaPath, subtitlePathsJSON,
-               error, createdAt, updatedAt
+               error, autoResume, createdAt, updatedAt
         FROM download ORDER BY createdAt
         """).map { row in
         StoredDownload(
@@ -442,6 +459,7 @@ public actor DownloadManager {
           mediaPath: row["mediaPath"],
           subtitlePathsJSON: row["subtitlePathsJSON"],
           error: row["error"],
+          autoResume: row["autoResume"] ?? false,
           createdAt: row["createdAt"] ?? 0,
           updatedAt: row["updatedAt"] ?? 0
         )
@@ -457,7 +475,7 @@ public actor DownloadManager {
         database,
         sql: """
           SELECT itemId, state, bytesDownloaded, totalBytes, mediaPath, subtitlePathsJSON,
-                 error, createdAt, updatedAt
+                 error, autoResume, createdAt, updatedAt
           FROM download WHERE itemId = ?
           """,
         arguments: [itemId]
@@ -470,6 +488,7 @@ public actor DownloadManager {
           mediaPath: row["mediaPath"],
           subtitlePathsJSON: row["subtitlePathsJSON"],
           error: row["error"],
+          autoResume: row["autoResume"] ?? false,
           createdAt: row["createdAt"] ?? 0,
           updatedAt: row["updatedAt"] ?? 0
         )
@@ -497,6 +516,7 @@ public actor DownloadManager {
       mediaPath: row.mediaPath,
       subtitlePaths: subtitles,
       error: row.error,
+      autoResume: row.autoResume,
       createdAt: Date(timeIntervalSince1970: row.createdAt),
       updatedAt: Date(timeIntervalSince1970: row.updatedAt)
     )
@@ -511,8 +531,8 @@ public actor DownloadManager {
         sql: """
           INSERT INTO download (
             itemId, state, bytesDownloaded, totalBytes, mediaPath,
-            subtitlePathsJSON, error, createdAt, updatedAt
-          ) VALUES (?,?,?,?,?,?,?,?,?)
+            subtitlePathsJSON, error, autoResume, createdAt, updatedAt
+          ) VALUES (?,?,?,?,?,?,?,?,?,?)
           ON CONFLICT(itemId) DO UPDATE SET
             state=excluded.state,
             bytesDownloaded=excluded.bytesDownloaded,
@@ -520,6 +540,7 @@ public actor DownloadManager {
             mediaPath=excluded.mediaPath,
             subtitlePathsJSON=excluded.subtitlePathsJSON,
             error=excluded.error,
+            autoResume=excluded.autoResume,
             updatedAt=excluded.updatedAt
           """,
         arguments: [
@@ -530,6 +551,7 @@ public actor DownloadManager {
           record.mediaPath,
           subtitlesJSON,
           record.error,
+          record.autoResume,
           record.createdAt.timeIntervalSince1970,
           record.updatedAt.timeIntervalSince1970,
         ]

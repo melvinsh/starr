@@ -195,12 +195,13 @@ struct CachedImage: View {
       .clipped()
       .clipShape(RoundedRectangle(cornerRadius: 8))
       .task(id: cacheKey) {
-      image = await app.imageCache.image(
-        itemId: itemId,
-        tag: tag,
-        kind: kind,
-        maxWidth: maxWidth
-      )?.image
-    }
+        image = nil
+        image = await app.imageCache.image(
+          itemId: itemId,
+          tag: tag,
+          kind: kind,
+          maxWidth: maxWidth
+        )?.image
+      }
   }
 }

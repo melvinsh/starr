@@ -11,6 +11,39 @@ private func matches(_ item: MediaItem, _ query: String) -> Bool {
   return false
 }
 
+private func seriesMatches(_ series: MediaItem, _ query: String, _ library: LibrarySnapshot?) -> Bool {
+  if matches(series, query) { return true }
+  guard let library else { return false }
+  for season in library.seasonsBySeries[series.id] ?? [] {
+    for episode in library.episodesBySeason[season.id] ?? [] where matches(episode, query) {
+      return true
+    }
+  }
+  return false
+}
+
+private func posterArtwork(_ item: MediaItem, library: LibrarySnapshot?) -> (id: String, tag: String?) {
+  if item.imageTag == nil, let seriesId = item.seriesId,
+    let series = library?.item(id: seriesId), series.imageTag != nil
+  {
+    return (seriesId, series.imageTag)
+  }
+  return (item.id, item.imageTag)
+}
+
+private func backdropArtwork(_ item: MediaItem, library: LibrarySnapshot?) -> (id: String, tag: String?) {
+  if let tag = item.backdropTag, !tag.isEmpty {
+    return (item.id, tag)
+  }
+  if let seriesId = item.seriesId,
+    let series = library?.item(id: seriesId),
+    let tag = series.backdropTag, !tag.isEmpty
+  {
+    return (seriesId, tag)
+  }
+  return (item.id, nil)
+}
+
 func formatBytes(_ bytes: Int64?) -> String? {
   guard let bytes, bytes > 0 else { return nil }
   return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
@@ -39,19 +72,16 @@ struct PosterCard: View {
   let item: MediaItem
   var width: CGFloat = 160
   var height: CGFloat = 240
+  var expands: Bool = false
   var onTap: (() -> Void)? = nil
+  @State private var hovered = false
 
   private var artwork: (id: String, tag: String?) {
-    if item.imageTag == nil, let seriesId = item.seriesId,
-      let series = app.library?.item(id: seriesId), series.imageTag != nil
-    {
-      return (seriesId, series.imageTag)
-    }
-    return (item.id, item.imageTag)
+    posterArtwork(item, library: app.library)
   }
 
   private var progress: Double {
-    guard item.type != .series, let runtime = item.runtimeTicks, runtime > 0 else { return 0 }
+    guard !item.userData.played, item.type != .series, let runtime = item.runtimeTicks, runtime > 0 else { return 0 }
     return min(1, Double(item.userData.positionTicks) / Double(runtime))
   }
 
@@ -80,23 +110,7 @@ struct PosterCard: View {
       }
     } label: {
       VStack(alignment: .leading, spacing: 6) {
-        ZStack(alignment: .bottomLeading) {
-          CachedImage(
-            itemId: artwork.id,
-            tag: artwork.tag,
-            kind: .primary,
-            maxWidth: 400
-          )
-          .frame(width: width, height: height)
-
-          if progress > 0 {
-            ProgressView(value: progress)
-              .progressViewStyle(.linear)
-              .tint(.accentColor)
-              .padding(.horizontal, 8)
-              .padding(.bottom, 8)
-          }
-        }
+        artworkView
         Text(item.name)
           .font(.callout)
           .lineLimit(2)
@@ -106,12 +120,72 @@ struct PosterCard: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+        } else {
+          Text(" ")
+            .font(.caption)
+            .hidden()
         }
       }
-      .frame(width: width, alignment: .leading)
+      .frame(width: expands ? nil : width, alignment: .leading)
+      .frame(maxWidth: expands ? .infinity : nil, alignment: .leading)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .scaleEffect(hovered ? 1.03 : 1)
+    .zIndex(hovered ? 1 : 0)
+    .onHover { hovering in
+      withAnimation(.easeOut(duration: 0.16)) {
+        hovered = hovering
+      }
+    }
+  }
+
+  private var artworkView: some View {
+    let stack = ZStack(alignment: .bottom) {
+      CachedImage(
+        itemId: artwork.id,
+        tag: artwork.tag,
+        kind: .primary,
+        maxWidth: 400
+      )
+      if progress > 0 {
+        progressBar
+      }
+    }
+    .overlay(alignment: .topTrailing) {
+      if item.userData.played {
+        Image(systemName: "checkmark.circle.fill")
+          .font(.body)
+          .symbolRenderingMode(.palette)
+          .foregroundStyle(.white, .green)
+          .padding(6)
+          .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+      }
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+    return Group {
+      if expands {
+        stack.aspectRatio(2 / 3, contentMode: .fit)
+      } else {
+        stack.frame(width: width, height: height)
+      }
+    }
+  }
+
+  private var progressBar: some View {
+    GeometryReader { geometry in
+      Capsule()
+        .fill(.white.opacity(0.28))
+        .overlay(alignment: .leading) {
+          Capsule()
+            .fill(Color.accentColor)
+            .frame(width: max(4, geometry.size.width * progress))
+        }
+    }
+    .frame(height: 3)
+    .padding(.horizontal, 8)
+    .padding(.bottom, 8)
   }
 }
 
@@ -120,6 +194,11 @@ struct PosterCard: View {
 struct HomeView: View {
   @EnvironmentObject private var app: AppModel
   let searchText: String
+  var onOpenSeries: (MediaItem) -> Void = { _ in }
+
+  private var query: String {
+    searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
 
   var body: some View {
     ScrollView {
@@ -128,8 +207,13 @@ struct HomeView: View {
           .font(.largeTitle.bold())
 
         if let library = app.library {
-          mediaRow("Continue Watching", items: library.continueWatching.filter { matches($0, searchText) })
-          mediaRow("Recently Added", items: library.recent.filter { matches($0, searchText) })
+          if query.isEmpty {
+            mediaRow("Continue Watching", items: library.continueWatching)
+            mediaRow("Recently Added", items: library.recent)
+          } else {
+            mediaRow("Movies", items: library.movies.filter { matches($0, query) })
+            mediaRow("Shows", items: library.series.filter { seriesMatches($0, query, library) })
+          }
         } else {
           ProgressView("Loading library…")
             .frame(maxWidth: .infinity, minHeight: 240)
@@ -152,7 +236,13 @@ struct HomeView: View {
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(alignment: .top, spacing: 16) {
             ForEach(items) { item in
-              PosterCard(item: item)
+              PosterCard(item: item) {
+                if item.type == .series {
+                  onOpenSeries(item)
+                } else {
+                  app.openDetail(item)
+                }
+              }
             }
           }
           .padding(.vertical, 2)
@@ -187,12 +277,12 @@ struct MoviesView: View {
           .frame(maxWidth: .infinity, minHeight: 320)
         } else {
           LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 160), spacing: 20)],
+            columns: [GridItem(.adaptive(minimum: 148, maximum: 188), spacing: 18)],
             alignment: .leading,
-            spacing: 24
+            spacing: 20
           ) {
             ForEach(items) { item in
-              PosterCard(item: item)
+              PosterCard(item: item, expands: true)
             }
           }
         }
@@ -208,16 +298,19 @@ struct MoviesView: View {
 struct ShowsView: View {
   @EnvironmentObject private var app: AppModel
   let searchText: String
+  @Binding var requestedSeriesId: String?
   @State private var selectedSeriesId: String?
 
   private var items: [MediaItem] {
-    (app.library?.series ?? []).filter { matches($0, searchText) }
+    let series = app.library?.series ?? []
+    guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return series }
+    return series.filter { seriesMatches($0, searchText, app.library) }
   }
 
   var body: some View {
     Group {
       if let selectedSeriesId, let series = app.library?.item(id: selectedSeriesId) {
-        SeriesDetailView(series: series) {
+        SeriesDetailView(series: series, searchText: searchText) {
           self.selectedSeriesId = nil
         }
       } else {
@@ -235,12 +328,12 @@ struct ShowsView: View {
               .frame(maxWidth: .infinity, minHeight: 320)
             } else {
               LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 160), spacing: 20)],
+                columns: [GridItem(.adaptive(minimum: 148, maximum: 188), spacing: 18)],
                 alignment: .leading,
-                spacing: 24
+                spacing: 20
               ) {
                 ForEach(items) { series in
-                  PosterCard(item: series) {
+                  PosterCard(item: series, expands: true) {
                     selectedSeriesId = series.id
                   }
                 }
@@ -252,6 +345,14 @@ struct ShowsView: View {
         }
       }
     }
+    .onAppear(perform: consumeSeriesRequest)
+    .onChange(of: requestedSeriesId) { _, _ in consumeSeriesRequest() }
+  }
+
+  private func consumeSeriesRequest() {
+    guard let id = requestedSeriesId else { return }
+    selectedSeriesId = id
+    requestedSeriesId = nil
   }
 }
 
@@ -260,6 +361,7 @@ struct ShowsView: View {
 struct SeriesDetailView: View {
   @EnvironmentObject private var app: AppModel
   let series: MediaItem
+  let searchText: String
   let onBack: () -> Void
 
   private var seasons: [MediaItem] {
@@ -267,12 +369,17 @@ struct SeriesDetailView: View {
   }
 
   private func episodes(in season: MediaItem) -> [MediaItem] {
-    app.library?.episodesBySeason[season.id] ?? []
+    (app.library?.episodesBySeason[season.id] ?? []).filter { matches($0, searchText) }
   }
 
   private var backdrop: (id: String, tag: String?) {
-    if let tag = series.backdropTag { return (series.id, tag) }
+    if let tag = series.backdropTag, !tag.isEmpty { return (series.id, tag) }
     return (series.id, nil)
+  }
+
+  private var seasonCountLabel: String {
+    let count = seasons.count
+    return "\(count) season\(count == 1 ? "" : "s")"
   }
 
   var body: some View {
@@ -286,55 +393,60 @@ struct SeriesDetailView: View {
             maxWidth: 1280
           )
           .frame(maxWidth: .infinity)
-          .frame(height: 260)
+          .frame(height: 340)
+          .clipped()
 
           LinearGradient(
-            colors: [.clear, Color.black.opacity(0.75)],
-            startPoint: .top,
+            colors: [.clear, Color.black.opacity(0.82)],
+            startPoint: .center,
             endPoint: .bottom
           )
-          .frame(height: 260)
+          .frame(height: 340)
 
-          HStack(alignment: .bottom, spacing: 20) {
-            CachedImage(itemId: series.id, tag: series.imageTag, kind: .primary, maxWidth: 400)
-              .frame(width: 140, height: 210)
-              .shadow(radius: 8)
-
-            VStack(alignment: .leading, spacing: 8) {
-              Text(series.name)
-                .font(.system(size: 32, weight: .bold))
-                .foregroundStyle(.white)
-              HStack(spacing: 8) {
-                if let year = series.productionYear {
-                  Text(String(year))
-                }
-                if let rating = series.officialRating {
-                  Text(rating)
-                }
-                Text("\(seasons.count) season\(seasons.count == 1 ? "" : "s")")
-              }
-              .font(.callout)
-              .foregroundStyle(.white.opacity(0.75))
-            }
-            Spacer()
-          }
-          .padding(24)
-        }
-        .frame(height: 260)
-        .clipped()
-
-        VStack(alignment: .leading, spacing: 24) {
-          HStack(spacing: 10) {
+          VStack(alignment: .leading, spacing: 14) {
             Button {
               onBack()
             } label: {
               Label("All Shows", systemImage: "chevron.left")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            Spacer()
-          }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.black.opacity(0.4), in: Capsule())
 
+            HStack(alignment: .bottom, spacing: 18) {
+              CachedImage(itemId: series.id, tag: series.imageTag, kind: .primary, maxWidth: 400)
+                .frame(width: 120, height: 180)
+                .shadow(radius: 8)
+
+              VStack(alignment: .leading, spacing: 8) {
+                Text(series.name)
+                  .font(.system(size: 32, weight: .bold))
+                  .foregroundStyle(.white)
+                  .lineLimit(3)
+                  .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                  if let year = series.productionYear {
+                    Text(String(year))
+                  }
+                  if let rating = series.officialRating {
+                    Text(rating)
+                  }
+                  Text(seasonCountLabel)
+                }
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.75))
+              }
+              Spacer()
+            }
+          }
+          .padding(24)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 340)
+
+        VStack(alignment: .leading, spacing: 24) {
           if let overview = series.overview, !overview.isEmpty {
             Text(overview)
               .foregroundStyle(.secondary)
@@ -344,18 +456,24 @@ struct SeriesDetailView: View {
           if seasons.isEmpty {
             Text("No seasons cached for this show.")
               .foregroundStyle(.secondary)
+          } else if seasons.allSatisfy({ episodes(in: $0).isEmpty }) {
+            Text(searchText.isEmpty ? "No episodes cached for this show." : "No matching episodes.")
+              .foregroundStyle(.secondary)
           } else {
             ForEach(seasons) { season in
-              VStack(alignment: .leading, spacing: 8) {
-                Text(season.name ?? "Season \(season.indexNumber ?? 0)")
-                  .font(.title3.bold())
+              let seasonEpisodes = episodes(in: season)
+              if !seasonEpisodes.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(season.name.isEmpty ? "Season \(season.indexNumber ?? 0)" : season.name)
+                    .font(.title3.bold())
+                    .padding(.bottom, 4)
 
-                ForEach(episodes(in: season)) { episode in
-                  EpisodeRow(episode: episode)
-                  Divider()
+                  ForEach(seasonEpisodes) { episode in
+                    EpisodeRow(episode: episode)
+                  }
                 }
+                .padding(.bottom, 8)
               }
-              .padding(.bottom, 8)
             }
           }
         }
@@ -368,72 +486,88 @@ struct SeriesDetailView: View {
 struct EpisodeRow: View {
   @EnvironmentObject private var app: AppModel
   let episode: MediaItem
+  @State private var hovered = false
 
   private var progress: Double {
-    guard let runtime = episode.runtimeTicks, runtime > 0 else { return 0 }
+    guard !episode.userData.played, let runtime = episode.runtimeTicks, runtime > 0 else { return 0 }
     return min(1, Double(episode.userData.positionTicks) / Double(runtime))
   }
 
   var body: some View {
-    Button {
-      app.openDetail(episode)
-    } label: {
-      HStack(spacing: 14) {
-        Text("\(episode.indexNumber ?? 0)")
-          .font(.headline.monospacedDigit())
-          .foregroundStyle(.secondary)
-          .frame(width: 28, alignment: .trailing)
+    HStack(spacing: 14) {
+      Button {
+        app.openDetail(episode)
+      } label: {
+        HStack(spacing: 14) {
+          Text(episode.indexNumber.map(String.init) ?? "–")
+            .font(.headline.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(width: 28, alignment: .trailing)
 
-        CachedImage(itemId: episode.id, tag: episode.imageTag, kind: .primary, maxWidth: 400)
-          .frame(width: 120, height: 68)
+          CachedImage(itemId: episode.id, tag: episode.imageTag, kind: .primary, maxWidth: 400)
+            .frame(width: 120, height: 68)
 
-        VStack(alignment: .leading, spacing: 4) {
-          Text(episode.name)
-            .font(.body)
-            .lineLimit(1)
-          HStack(spacing: 8) {
-            if let runtime = formatRuntime(episode.runtimeTicks) {
-              Text(runtime)
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+              Text(episode.name)
+                .font(.body)
+                .lineLimit(1)
+              if episode.userData.played {
+                Image(systemName: "checkmark.circle.fill")
+                  .font(.caption)
+                  .foregroundStyle(.green)
+              }
             }
-            if !episode.videoSummary.isEmpty {
-              Text(episode.videoSummary)
+            HStack(spacing: 8) {
+              if let runtime = formatRuntime(episode.runtimeTicks) {
+                Text(runtime)
+              }
+              if !episode.videoSummary.isEmpty {
+                Text(episode.videoSummary)
+              }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            if progress > 0 {
+              ProgressView(value: progress)
+                .tint(.accentColor)
+                .frame(width: 180)
             }
           }
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          if progress > 0 {
-            ProgressView(value: progress)
-              .tint(.accentColor)
-              .frame(width: 180)
-          }
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.right")
+            .foregroundStyle(.tertiary)
         }
-        Spacer()
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      Button {
+        app.play(episode)
+      } label: {
+        Image(systemName: "play.fill")
+          .frame(width: 26, height: 26)
+      }
+      .buttonStyle(.bordered)
+      .controlSize(.small)
+      .accessibilityLabel("Play")
+
+      if app.downloadSnapshot(for: episode.id) == nil {
         Button {
-          app.play(episode)
+          app.enqueueDownload(episode)
         } label: {
-          Image(systemName: "play.fill")
+          Image(systemName: "arrow.down.circle")
             .frame(width: 26, height: 26)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-
-        if app.downloadSnapshot(for: episode.id) == nil {
-          Button {
-            app.enqueueDownload(episode)
-          } label: {
-            Image(systemName: "arrow.down.circle")
-              .frame(width: 26, height: 26)
-          }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
-        }
-        Image(systemName: "chevron.right")
-          .foregroundStyle(.tertiary)
+        .accessibilityLabel("Download")
       }
-      .padding(.vertical, 6)
-      .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .padding(.vertical, 4)
+    .padding(.horizontal, 8)
+    .background(hovered ? Color.primary.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+    .onHover { hovered = $0 }
   }
 }
 
@@ -469,9 +603,10 @@ struct ItemDetailView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         ZStack(alignment: .bottomLeading) {
+          let backdrop = backdropArtwork(item, library: app.library)
           CachedImage(
-            itemId: item.seriesId ?? item.id,
-            tag: item.backdropTag,
+            itemId: backdrop.id,
+            tag: backdrop.tag,
             kind: .backdrop,
             maxWidth: 1280
           )
@@ -494,6 +629,8 @@ struct ItemDetailView: View {
             Text(item.name)
               .font(.system(size: 30, weight: .bold))
               .foregroundStyle(.white)
+              .lineLimit(2)
+              .fixedSize(horizontal: false, vertical: true)
           }
           .padding(24)
         }
@@ -501,7 +638,8 @@ struct ItemDetailView: View {
         .clipped()
 
         HStack(alignment: .top, spacing: 24) {
-          CachedImage(itemId: item.id, tag: item.imageTag, kind: .primary, maxWidth: 400)
+          let poster = posterArtwork(item, library: app.library)
+          CachedImage(itemId: poster.id, tag: poster.tag, kind: .primary, maxWidth: 400)
             .frame(width: 160, height: 240)
             .shadow(radius: 6)
 
@@ -578,7 +716,7 @@ struct ItemDetailView: View {
         .controlSize(.large)
       }
 
-      if app.playback?.isLocalPlayback == true {
+      if app.downloadSnapshot(for: item.id)?.state == .completed {
         Label("Offline copy", systemImage: "arrow.down.circle.fill")
           .font(.caption)
           .foregroundStyle(.green)
@@ -758,6 +896,7 @@ struct DownloadsView: View {
 struct DownloadRow: View {
   @EnvironmentObject private var app: AppModel
   let snapshot: DownloadSnapshot
+  @State private var hovered = false
 
   private var item: MediaItem? {
     app.library?.item(id: snapshot.itemId)
@@ -765,43 +904,53 @@ struct DownloadRow: View {
 
   private var artwork: (id: String, tag: String?) {
     if let item {
-      return (item.seriesId ?? item.id, item.imageTag)
+      return posterArtwork(item, library: app.library)
     }
     return (snapshot.itemId, nil)
   }
 
   var body: some View {
     HStack(spacing: 14) {
-      CachedImage(itemId: artwork.id, tag: artwork.tag, kind: .primary, maxWidth: 400)
-        .frame(width: 80, height: 120)
+      Button {
+        if let item { app.openDetail(item) }
+      } label: {
+        HStack(spacing: 14) {
+          CachedImage(itemId: artwork.id, tag: artwork.tag, kind: .primary, maxWidth: 400)
+            .frame(width: 80, height: 120)
 
-      VStack(alignment: .leading, spacing: 6) {
-        Text(item?.name ?? snapshot.itemId)
-          .font(.headline)
-        if let series = item?.seriesName {
-          Text(series)
-            .font(.caption)
-            .foregroundStyle(.secondary)
+          VStack(alignment: .leading, spacing: 6) {
+            Text(item?.name ?? snapshot.itemId)
+              .font(.headline)
+              .lineLimit(2)
+            if let series = item?.seriesName {
+              Text(series)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+              Text(downloadStateLabel(snapshot.state))
+                .font(.caption)
+                .foregroundStyle(downloadStateColor(snapshot.state))
+              Text("\(formatBytes(snapshot.bytesDownloaded) ?? "0") / \(formatBytes(snapshot.totalBytes) ?? "?")")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            ProgressView(value: snapshot.progress)
+              .tint(downloadStateColor(snapshot.state))
+              .frame(maxWidth: 320)
+            if let error = snapshot.error {
+              Text(error)
+                .font(.caption)
+                .foregroundStyle(.red)
+                .lineLimit(2)
+            }
+          }
+          Spacer(minLength: 0)
         }
-        HStack(spacing: 8) {
-          Text(downloadStateLabel(snapshot.state))
-            .font(.caption)
-            .foregroundStyle(downloadStateColor(snapshot.state))
-          Text("\(formatBytes(snapshot.bytesDownloaded) ?? "0") / \(formatBytes(snapshot.totalBytes) ?? "?")")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        ProgressView(value: snapshot.progress)
-          .tint(downloadStateColor(snapshot.state))
-          .frame(maxWidth: 320)
-        if let error = snapshot.error {
-          Text(error)
-            .font(.caption)
-            .foregroundStyle(.red)
-        }
+        .contentShape(Rectangle())
       }
-
-      Spacer()
+      .buttonStyle(.plain)
+      .disabled(item == nil)
 
       HStack(spacing: 8) {
         switch snapshot.state {
@@ -815,6 +964,9 @@ struct DownloadRow: View {
           Button("Retry") { app.resumeDownload(snapshot.itemId) }
           Button("Remove", role: .destructive) { app.deleteDownload(snapshot.itemId) }
         case .completed:
+          if let item {
+            Button("Play") { app.play(item) }
+          }
           Button("Delete", role: .destructive) { app.deleteDownload(snapshot.itemId) }
         }
       }
@@ -822,7 +974,10 @@ struct DownloadRow: View {
       .controlSize(.small)
     }
     .padding(12)
-    .background(Color.gray.opacity(0.08))
-    .clipShape(RoundedRectangle(cornerRadius: 10))
+    .background(
+      RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .fill(hovered ? AnyShapeStyle(Color.primary.opacity(0.08)) : AnyShapeStyle(.quaternary))
+    )
+    .onHover { hovered = $0 }
   }
 }

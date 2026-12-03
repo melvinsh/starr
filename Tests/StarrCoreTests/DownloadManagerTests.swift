@@ -78,6 +78,7 @@ struct DownloadManagerTests {
     #expect(snapshots.count == 1)
     #expect(snapshots.first?.state == .paused)
     #expect(snapshots.first?.bytesDownloaded == 500)
+    #expect(snapshots.first?.autoResume == true)
   }
 
   @Test func completedDownloadsSurviveReconciliation() async throws {
@@ -91,6 +92,38 @@ struct DownloadManagerTests {
     let snapshots = await manager.snapshots()
     #expect(snapshots.first?.state == .completed)
     #expect(snapshots.first?.bytesDownloaded == 42)
+    #expect(snapshots.first?.autoResume == false)
+  }
+
+  @Test func userPauseStaysPausedWhenServerReturns() async throws {
+    let (manager, _, root) = try makeManager()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    try await manager.save(
+      DownloadSnapshot(itemId: "user", state: .queued, bytesDownloaded: 10, totalBytes: 100, autoResume: true)
+    )
+    try await manager.save(
+      DownloadSnapshot(itemId: "crash", state: .paused, bytesDownloaded: 10, totalBytes: 100, autoResume: true)
+    )
+    await manager.pause(itemId: "user")
+    await manager.configure(
+      session: JellyfinSession(
+        serverURL: URL(string: "http://127.0.0.1:9")!,
+        token: "t",
+        userId: "u",
+        userName: "n",
+        deviceId: "d"
+      )
+    )
+    await manager.serverBecameReachable()
+
+    let snapshots = await manager.snapshots()
+    let user = snapshots.first { $0.itemId == "user" }
+    let crash = snapshots.first { $0.itemId == "crash" }
+    #expect(user?.state == .paused)
+    #expect(user?.autoResume == false)
+    #expect(crash?.state == .failed)
+    #expect(crash?.autoResume == true)
   }
 
   // MARK: - Validation

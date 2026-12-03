@@ -10,6 +10,10 @@ struct PlayerView: View {
   @ObservedObject private var clock: PlaybackClock
 
   @State private var controlsVisible = true
+  @State private var overTopChrome = false
+  @State private var overTransport = false
+  @State private var chromePinned = false
+  @State private var menuArmedUntil: Date?
   @State private var hideTask: Task<Void, Never>?
   @State private var keyMonitor: Any?
 
@@ -30,8 +34,18 @@ struct PlayerView: View {
         AetherPlayerSurface(engine: engine)
           .ignoresSafeArea()
 
-        SubtitleOverlayView(engine: engine)
+        SubtitleOverlayView(engine: engine, bottomInset: controlsVisible ? 140 : 48)
           .ignoresSafeArea()
+          .animation(.easeOut(duration: 0.25), value: controlsVisible)
+
+        if playback.loadError == nil {
+          Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture {
+              engine.togglePlayPause()
+              revealControls()
+            }
+        }
 
         if !engine.hasFirstFrameReadyForDisplay, playback.loadError == nil {
           loadingOverlay(item)
@@ -39,22 +53,29 @@ struct PlayerView: View {
 
         if let error = playback.loadError {
           errorOverlay(error, item: item)
-        } else if controlsVisible {
+        } else {
           chrome(item)
+            .opacity(controlsVisible ? 1 : 0)
+            .allowsHitTesting(controlsVisible)
+            .animation(.easeOut(duration: 0.25), value: controlsVisible)
         }
       }
     }
     .onAppear {
       installKeyMonitor()
-      showControls()
+      revealControls()
     }
     .onDisappear {
       removeKeyMonitor()
       hideTask?.cancel()
+      NSCursor.setHiddenUntilMouseMoves(false)
+    }
+    .onChange(of: engine.state) { _, _ in
+      revealControls()
     }
     .onContinuousHover { phase in
       if case .active = phase {
-        showControls()
+        revealControls()
       }
     }
   }
@@ -65,7 +86,7 @@ struct PlayerView: View {
         .controlSize(.large)
       Text(item.seriesName.map { "\($0) — \(item.name)" } ?? item.name)
         .font(.headline)
-      Text("Direct play")
+      Text("Loading")
         .font(.caption)
         .foregroundStyle(.secondary)
     }
@@ -136,31 +157,66 @@ struct PlayerView: View {
           endPoint: .bottom
         )
       )
+      .onHover { hovering in
+        overTopChrome = hovering
+        revealControls()
+      }
 
       Spacer()
 
-      TransportBar(playback: playback, engine: engine, clock: clock)
-        .padding(20)
-        .background(
-          LinearGradient(
-            colors: [.clear, .black.opacity(0.8)],
-            startPoint: .top,
-            endPoint: .bottom
-          )
+      TransportBar(
+        playback: playback,
+        engine: engine,
+        clock: clock,
+        onPinChrome: { pinned in
+          chromePinned = pinned
+          revealControls()
+        },
+        onMenuArmed: {
+          menuArmedUntil = Date().addingTimeInterval(8)
+          revealControls()
+        }
+      )
+      .padding(20)
+      .background(
+        LinearGradient(
+          colors: [.clear, .black.opacity(0.8)],
+          startPoint: .top,
+          endPoint: .bottom
         )
+      )
+      .onHover { hovering in
+        overTransport = hovering
+        revealControls()
+      }
     }
-    .transition(.opacity)
   }
 
-  private func showControls() {
+  private var playing: Bool { engine.state == .playing }
+
+  private var pointerOverChrome: Bool { overTopChrome || overTransport }
+
+  private func revealControls() {
     controlsVisible = true
+    NSCursor.setHiddenUntilMouseMoves(false)
+    scheduleHide()
+  }
+
+  private func scheduleHide() {
     hideTask?.cancel()
+    guard playing, !pointerOverChrome, !chromePinned else { return }
+    let menuHold = menuArmedUntil.map { max(0, $0.timeIntervalSinceNow) } ?? 0
+    let delay = max(3, menuHold)
     hideTask = Task {
-      try? await Task.sleep(for: .seconds(3))
+      try? await Task.sleep(for: .seconds(delay))
       guard !Task.isCancelled else { return }
-      withAnimation(.easeOut(duration: 0.25)) {
-        controlsVisible = false
+      guard playing, !pointerOverChrome, !chromePinned else { return }
+      if let until = menuArmedUntil, Date() < until {
+        scheduleHide()
+        return
       }
+      controlsVisible = false
+      NSCursor.setHiddenUntilMouseMoves(true)
     }
   }
 
@@ -188,19 +244,24 @@ struct PlayerView: View {
     switch keyCode {
     case 49: // space
       engine.togglePlayPause()
+      revealControls()
       return true
     case 123: // left
       seek(by: -10)
+      revealControls()
       return true
     case 124: // right
       seek(by: 10)
+      revealControls()
       return true
     case 3: // f
       NSApp.keyWindow?.toggleFullScreen(nil)
+      revealControls()
       return true
     case 53: // escape
       if NSApp.keyWindow?.styleMask.contains(.fullScreen) == true {
         NSApp.keyWindow?.toggleFullScreen(nil)
+        revealControls()
       } else {
         playback.close()
       }
@@ -222,11 +283,12 @@ struct TransportBar: View {
   @ObservedObject var playback: PlaybackController
   @ObservedObject var engine: AetherEngine
   @ObservedObject var clock: PlaybackClock
+  var onPinChrome: (Bool) -> Void = { _ in }
+  var onMenuArmed: () -> Void = {}
 
   @State private var scrubValue: Double = 0
   @State private var isScrubbing = false
   @State private var showInfo = false
-  @State private var selectedSubtitle: Int?
 
   private var duration: Double {
     max(engine.duration, 1)
@@ -243,7 +305,7 @@ struct TransportBar: View {
         Text(formatTime(displayTime))
           .font(.caption.monospacedDigit())
           .foregroundStyle(.white.opacity(0.85))
-          .frame(width: 52, alignment: .trailing)
+          .frame(minWidth: 72, alignment: .trailing)
 
         ZStack(alignment: .leading) {
           Capsule()
@@ -279,7 +341,7 @@ struct TransportBar: View {
         Text(formatTime(engine.duration))
           .font(.caption.monospacedDigit())
           .foregroundStyle(.white.opacity(0.85))
-          .frame(width: 52, alignment: .leading)
+          .frame(minWidth: 72, alignment: .leading)
       }
 
       HStack(spacing: 16) {
@@ -330,8 +392,9 @@ struct TransportBar: View {
             ForEach(engine.audioTracks, id: \.id) { track in
               Button {
                 engine.selectAudioTrack(index: track.id)
+                onMenuArmed()
               } label: {
-                Text(trackLabel(track))
+                trackChoice(trackLabel(track), selected: engine.activeAudioTrackIndex == track.id)
               }
             }
           }
@@ -341,20 +404,23 @@ struct TransportBar: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
+        .simultaneousGesture(TapGesture().onEnded { onMenuArmed() })
 
         Menu {
-          Button("Off") {
-            selectedSubtitle = nil
+          Button {
             engine.clearSubtitle()
+            onMenuArmed()
+          } label: {
+            trackChoice("Off", selected: engine.activeSubtitleTrackIndex == nil)
           }
           if !engine.subtitleTracks.isEmpty {
             Divider()
             ForEach(engine.subtitleTracks, id: \.id) { track in
               Button {
-                selectedSubtitle = track.id
                 engine.selectSubtitleTrack(index: track.id)
+                onMenuArmed()
               } label: {
-                Text(trackLabel(track))
+                trackChoice(trackLabel(track), selected: engine.activeSubtitleTrackIndex == track.id)
               }
             }
           }
@@ -364,6 +430,7 @@ struct TransportBar: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
+        .simultaneousGesture(TapGesture().onEnded { onMenuArmed() })
 
         Button {
           showInfo.toggle()
@@ -381,16 +448,24 @@ struct TransportBar: View {
           Image(systemName: "arrow.up.left.and.arrow.down.right")
         }
         .buttonStyle(.plain)
-
-        Button {
-          playback.close()
-        } label: {
-          Image(systemName: "xmark.circle")
-        }
-        .buttonStyle(.plain)
+        .accessibilityLabel("Full Screen")
       }
       .foregroundStyle(.white)
       .font(.system(size: 15, weight: .medium))
+    }
+    .onChange(of: isScrubbing) { _, _ in publishPin() }
+    .onChange(of: showInfo) { _, _ in publishPin() }
+  }
+
+  private func publishPin() {
+    onPinChrome(isScrubbing || showInfo)
+  }
+
+  private func trackChoice(_ title: String, selected: Bool) -> some View {
+    HStack {
+      Image(systemName: "checkmark")
+        .opacity(selected ? 1 : 0)
+      Text(title)
     }
   }
 
@@ -468,10 +543,12 @@ func formatTime(_ seconds: Double) -> String {
 struct SubtitleOverlayView: View {
   @ObservedObject var engine: AetherEngine
   @ObservedObject var clock: PlaybackClock
+  var bottomInset: CGFloat = 48
 
-  init(engine: AetherEngine) {
+  init(engine: AetherEngine, bottomInset: CGFloat = 48) {
     self.engine = engine
     self.clock = engine.clock
+    self.bottomInset = bottomInset
   }
 
   private var activeCue: SubtitleCue? {
@@ -489,7 +566,8 @@ struct SubtitleOverlayView: View {
             alignment: alignment(for: cue.placement?.alignment)
           )
           .padding(.horizontal, 40)
-          .padding(.vertical, 40)
+          .padding(.top, 48)
+          .padding(.bottom, bottomInset)
       }
     }
     .allowsHitTesting(false)
