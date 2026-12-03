@@ -50,6 +50,11 @@ public final class StarrDatabase: Sendable {
     migrator.registerMigration("v2-download-auto-resume") { db in
       try db.execute(sql: "ALTER TABLE download ADD COLUMN autoResume INTEGER NOT NULL DEFAULT 0")
     }
+    migrator.registerMigration("v3-music") { db in
+      try db.execute(sql: "ALTER TABLE libraryItem ADD COLUMN albumId TEXT")
+      try db.execute(sql: "ALTER TABLE libraryItem ADD COLUMN album TEXT")
+      try db.execute(sql: "ALTER TABLE libraryItem ADD COLUMN albumArtist TEXT")
+    }
     return migrator
   }
 }
@@ -61,7 +66,14 @@ public struct LibrarySnapshot: Sendable {
   public var episodesBySeason: [String: [MediaItem]] = [:]
   public var continueWatching: [MediaItem] = []
   public var recent: [MediaItem] = []
+  public var albums: [MediaItem] = []
+  public var tracksByAlbum: [String: [MediaItem]] = [:]
+  public var albumsByArtist: [String: [MediaItem]] = [:]
   public var itemsById: [String: MediaItem] = [:]
+
+  public var artistNames: [String] {
+    albumsByArtist.keys.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+  }
 
   public init() {}
 

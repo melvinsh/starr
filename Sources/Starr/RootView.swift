@@ -5,6 +5,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
   case home
   case movies
   case shows
+  case music
   case downloads
 
   var id: String { rawValue }
@@ -14,6 +15,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case .home: return "Home"
     case .movies: return "Movies"
     case .shows: return "Shows"
+    case .music: return "Music"
     case .downloads: return "Downloads"
     }
   }
@@ -23,6 +25,7 @@ enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case .home: return "house"
     case .movies: return "film"
     case .shows: return "tv"
+    case .music: return "music.note"
     case .downloads: return "arrow.down.circle"
     }
   }
@@ -74,6 +77,12 @@ struct RootView: View {
       }
       .frame(minWidth: 860, minHeight: 600)
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if !app.playerVisible, let music = app.music {
+        MiniPlayerBar(music: music)
+          .environmentObject(app)
+      }
+    }
     .toolbar(app.playerVisible ? .hidden : .automatic, for: .windowToolbar)
     .overlay {
       if app.playerVisible, let playback = app.playback, playback.presentedItem != nil {
@@ -115,6 +124,9 @@ struct RootView: View {
     case .home: return nil
     case .movies: return app.library?.movies.count
     case .shows: return app.library?.series.count
+    case .music:
+      let count = app.library?.albums.count ?? 0
+      return count > 0 ? count : nil
     case .downloads:
       let count = app.downloads.count
       return count > 0 ? count : nil
@@ -181,6 +193,8 @@ struct RootView: View {
       MoviesView(searchText: searchText)
     case .shows:
       ShowsView(searchText: searchText, requestedSeriesId: $requestedSeriesId)
+    case .music:
+      MusicView(searchText: searchText)
     case .downloads:
       DownloadsView(searchText: searchText)
     }

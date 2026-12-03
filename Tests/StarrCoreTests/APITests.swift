@@ -161,6 +161,19 @@ struct APITests {
     #expect(first.userData?.played == true)
   }
 
+  @Test func mapsAudioDTO() throws {
+    let json = """
+    {"Id":"t1","Name":"So What","Type":"Audio","Album":"Blue","AlbumId":"a1","AlbumArtist":"Miles Davis","IndexNumber":1,"Artists":["Miles Davis"]}
+    """
+    let dto = try JSONDecoder().decode(ItemDto.self, from: Data(json.utf8))
+    let item = try #require(dto.toMediaItem())
+    #expect(item.type == .audio)
+    #expect(item.album == "Blue")
+    #expect(item.albumId == "a1")
+    #expect(item.albumArtist == "Miles Davis")
+    #expect(item.indexNumber == 1)
+  }
+
   @Test func mapsDTOToDomain() throws {
     let url = try #require(
       Bundle.module.url(forResource: "library", withExtension: "json", subdirectory: "Fixtures")

@@ -109,6 +109,53 @@ struct LibraryStoreTests {
     #expect(after.item(id: "ep1")?.userData.played == true)
   }
 
+  @Test func musicStaysOutOfTheVideoRails() async throws {
+    let (db, directory) = try makeDatabase()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LibraryStore(db: db)
+
+    try await store.replaceLibrary(items: [
+      item("movie1", type: .movie, name: "A Film"),
+      MediaItem(
+        id: "album1",
+        name: "Blue",
+        type: .musicAlbum,
+        sortName: "Blue",
+        albumArtist: "Miles Davis"
+      ),
+      MediaItem(
+        id: "song1",
+        name: "So What",
+        type: .audio,
+        sortName: "So What",
+        albumId: "album1",
+        album: "Blue",
+        albumArtist: "Miles Davis",
+        indexNumber: 1,
+        runtimeTicks: 500_000_000
+      ),
+      MediaItem(
+        id: "song2",
+        name: "Freddie Freeloader",
+        type: .audio,
+        sortName: "Freddie Freeloader",
+        albumId: "album1",
+        album: "Blue",
+        albumArtist: "Miles Davis",
+        indexNumber: 2
+      ),
+    ])
+
+    let snapshot = try await store.snapshot()
+    #expect(snapshot.movies.map(\.id) == ["movie1"])
+    #expect(snapshot.continueWatching.isEmpty)
+    #expect(snapshot.recent.map(\.id) == ["movie1"])
+    #expect(snapshot.albums.map(\.id) == ["album1"])
+    #expect(snapshot.tracksByAlbum["album1"]?.map(\.id) == ["song1", "song2"])
+    #expect(snapshot.albumsByArtist["Miles Davis"]?.map(\.id) == ["album1"])
+    #expect(snapshot.artistNames == ["Miles Davis"])
+  }
+
   // MARK: - Grouping
 
   @Test func snapshotGroupsByTypeAndThreshold() async throws {

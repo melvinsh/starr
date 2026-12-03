@@ -23,6 +23,8 @@ public enum ItemType: String, Codable, Sendable, CaseIterable {
   case series = "Series"
   case season = "Season"
   case episode = "Episode"
+  case audio = "Audio"
+  case musicAlbum = "MusicAlbum"
 }
 
 public enum PlayMethod: String, Codable, Sendable {
@@ -116,6 +118,10 @@ public struct ItemDto: Decodable, Sendable {
   public let seasonId: String?
   public let seriesName: String?
   public let seasonName: String?
+  public let album: String?
+  public let albumId: String?
+  public let albumArtist: String?
+  public let artists: [String]?
   public let indexNumber: Int?
   public let parentIndexNumber: Int?
   public let runTimeTicks: Int64?
@@ -138,6 +144,10 @@ public struct ItemDto: Decodable, Sendable {
     case seasonId = "SeasonId"
     case seriesName = "SeriesName"
     case seasonName = "SeasonName"
+    case album = "Album"
+    case albumId = "AlbumId"
+    case albumArtist = "AlbumArtist"
+    case artists = "Artists"
     case indexNumber = "IndexNumber"
     case parentIndexNumber = "ParentIndexNumber"
     case runTimeTicks = "RunTimeTicks"
@@ -275,6 +285,9 @@ public struct MediaItem: Sendable, Hashable, Identifiable {
   public var seasonId: String?
   public var seriesName: String?
   public var seasonName: String?
+  public var albumId: String?
+  public var album: String?
+  public var albumArtist: String?
   public var indexNumber: Int?
   public var parentIndexNumber: Int?
   public var runtimeTicks: Int64?
@@ -302,6 +315,9 @@ public struct MediaItem: Sendable, Hashable, Identifiable {
     seasonId: String? = nil,
     seriesName: String? = nil,
     seasonName: String? = nil,
+    albumId: String? = nil,
+    album: String? = nil,
+    albumArtist: String? = nil,
     indexNumber: Int? = nil,
     parentIndexNumber: Int? = nil,
     runtimeTicks: Int64? = nil,
@@ -328,6 +344,9 @@ public struct MediaItem: Sendable, Hashable, Identifiable {
     self.seasonId = seasonId
     self.seriesName = seriesName
     self.seasonName = seasonName
+    self.albumId = albumId
+    self.album = album
+    self.albumArtist = albumArtist
     self.indexNumber = indexNumber
     self.parentIndexNumber = parentIndexNumber
     self.runtimeTicks = runtimeTicks
@@ -375,6 +394,9 @@ extension ItemDto {
       seasonId: seasonId,
       seriesName: seriesName,
       seasonName: seasonName,
+      albumId: albumId,
+      album: album,
+      albumArtist: albumArtist ?? artists?.first,
       indexNumber: indexNumber,
       parentIndexNumber: parentIndexNumber,
       runtimeTicks: runTimeTicks ?? source?.runTimeTicks,

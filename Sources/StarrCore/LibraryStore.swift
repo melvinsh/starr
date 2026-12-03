@@ -30,8 +30,8 @@ public actor LibraryStore {
               indexNumber, parentIndexNumber, runtimeTicks, productionYear, overview,
               officialRating, communityRating, dateCreated, imageTag, backdropTag,
               mediaSourceId, container, sizeBytes, externalSubtitlesJSON,
-              videoSummary, audioSummary, updatedAt
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              videoSummary, audioSummary, albumId, album, albumArtist, updatedAt
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
               type=excluded.type, name=excluded.name, sortName=excluded.sortName,
               seriesId=excluded.seriesId, seasonId=excluded.seasonId,
@@ -44,6 +44,7 @@ public actor LibraryStore {
               mediaSourceId=excluded.mediaSourceId, container=excluded.container,
               sizeBytes=excluded.sizeBytes, externalSubtitlesJSON=excluded.externalSubtitlesJSON,
               videoSummary=excluded.videoSummary, audioSummary=excluded.audioSummary,
+              albumId=excluded.albumId, album=excluded.album, albumArtist=excluded.albumArtist,
               updatedAt=excluded.updatedAt
             """,
           arguments: [
@@ -53,7 +54,7 @@ public actor LibraryStore {
             item.productionYear, item.overview, item.officialRating,
             item.communityRating, item.dateCreated, item.imageTag, item.backdropTag,
             item.mediaSourceId, item.container, item.sizeBytes, subtitlesJSON,
-            item.videoSummary, item.audioSummary, now,
+            item.videoSummary, item.audioSummary, item.albumId, item.album, item.albumArtist, now,
           ]
         )
 
@@ -107,6 +108,7 @@ public actor LibraryStore {
     var snapshot = LibrarySnapshot()
     var seasonsBySeries: [String: [MediaItem]] = [:]
     var episodesBySeason: [String: [MediaItem]] = [:]
+    var tracksByAlbum: [String: [MediaItem]] = [:]
 
     for row in rows {
       guard let type = ItemType(rawValue: row.type) else { continue }
@@ -126,6 +128,9 @@ public actor LibraryStore {
         seasonId: row.seasonId,
         seriesName: row.seriesName,
         seasonName: row.seasonName,
+        albumId: row.albumId,
+        album: row.album,
+        albumArtist: row.albumArtist,
         indexNumber: row.indexNumber,
         parentIndexNumber: row.parentIndexNumber,
         runtimeTicks: row.runtimeTicks,
@@ -165,6 +170,12 @@ public actor LibraryStore {
         if let seasonId = item.seasonId {
           episodesBySeason[seasonId, default: []].append(item)
         }
+      case .audio:
+        if let albumId = item.albumId {
+          tracksByAlbum[albumId, default: []].append(item)
+        }
+      case .musicAlbum:
+        snapshot.albums.append(item)
       }
     }
 
@@ -181,6 +192,24 @@ public actor LibraryStore {
 
     snapshot.seasonsBySeries = seasonsBySeries
     snapshot.episodesBySeason = episodesBySeason
+    snapshot.albums.sort { $0.sortName.localizedCaseInsensitiveCompare($1.sortName) == .orderedAscending }
+    for key in tracksByAlbum.keys {
+      tracksByAlbum[key]?.sort {
+        ($0.parentIndexNumber ?? 0, $0.indexNumber ?? 0, $0.sortName)
+          < ($1.parentIndexNumber ?? 0, $1.indexNumber ?? 0, $1.sortName)
+      }
+    }
+    snapshot.tracksByAlbum = tracksByAlbum
+    var albumsByArtist: [String: [MediaItem]] = [:]
+    for album in snapshot.albums {
+      let artist = album.albumArtist?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let name = (artist?.isEmpty == false ? artist! : nil) ?? "Unknown artist"
+      albumsByArtist[name, default: []].append(album)
+    }
+    for key in albumsByArtist.keys {
+      albumsByArtist[key]?.sort { $0.sortName.localizedCaseInsensitiveCompare($1.sortName) == .orderedAscending }
+    }
+    snapshot.albumsByArtist = albumsByArtist
 
     let playable = snapshot.movies + episodesBySeason.values.flatMap { $0 }
     snapshot.continueWatching = Array(
@@ -305,6 +334,9 @@ private struct StoredItemRow: Sendable {
   let externalSubtitlesJSON: String?
   let videoSummary: String?
   let audioSummary: String?
+  let albumId: String?
+  let album: String?
+  let albumArtist: String?
   let udPositionTicks: Int64?
   let udPlayed: Bool?
   let udPlayCount: Int?
@@ -336,6 +368,9 @@ private struct StoredItemRow: Sendable {
     externalSubtitlesJSON = row["externalSubtitlesJSON"]
     videoSummary = row["videoSummary"]
     audioSummary = row["audioSummary"]
+    albumId = row["albumId"]
+    album = row["album"]
+    albumArtist = row["albumArtist"]
     udPositionTicks = row["udPositionTicks"]
     udPlayed = row["udPlayed"]
     udPlayCount = row["udPlayCount"]

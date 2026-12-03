@@ -22,6 +22,22 @@ private func seriesMatches(_ series: MediaItem, _ query: String, _ library: Libr
   return false
 }
 
+func albumArtwork(_ item: MediaItem, library: LibrarySnapshot?) -> (id: String, tag: String?) {
+  if item.type == .musicAlbum {
+    return (item.id, item.imageTag)
+  }
+  if let tag = item.imageTag, !tag.isEmpty {
+    return (item.id, tag)
+  }
+  if let albumId = item.albumId,
+    let album = library?.item(id: albumId),
+    let tag = album.imageTag, !tag.isEmpty
+  {
+    return (albumId, tag)
+  }
+  return (item.albumId ?? item.id, nil)
+}
+
 private func posterArtwork(_ item: MediaItem, library: LibrarySnapshot?) -> (id: String, tag: String?) {
   if item.imageTag == nil, let seriesId = item.seriesId,
     let series = library?.item(id: seriesId), series.imageTag != nil
@@ -81,6 +97,10 @@ struct PosterCard: View {
     posterArtwork(item, library: app.library)
   }
 
+  private var canDownload: Bool {
+    item.type == .movie || item.type == .series
+  }
+
   private var progress: Double {
     guard !item.userData.played, item.type != .series, let runtime = item.runtimeTicks, runtime > 0 else { return 0 }
     return min(1, Double(item.userData.positionTicks) / Double(runtime))
@@ -99,6 +119,11 @@ struct PosterCard: View {
       return item.seriesName
     case .season:
       return item.seriesName
+    case .audio:
+      let line = [item.albumArtist, item.album].compactMap { $0 }.filter { !$0.isEmpty }
+      return line.isEmpty ? nil : line.joined(separator: " · ")
+    case .musicAlbum:
+      return item.albumArtist
     }
   }
 
@@ -148,6 +173,23 @@ struct PosterCard: View {
         .buttonStyle(.plain)
         .padding(8)
         .accessibilityLabel("Mark as seen")
+      }
+    }
+    .overlay(alignment: .topLeading) {
+      if hovered && canDownload && !app.isFullyDownloaded(item) {
+        Button {
+          app.download(item)
+        } label: {
+          Label("Download", systemImage: "arrow.down")
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.75), in: Capsule())
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+        .padding(8)
+        .accessibilityLabel("Download")
       }
     }
     .scaleEffect(hovered ? 1.03 : 1)

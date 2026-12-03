@@ -35,6 +35,7 @@ final class AppModel: ObservableObject {
   let downloadManager: DownloadManager?
   private(set) var progressSync: ProgressSync?
   private(set) var playback: PlaybackController?
+  private(set) var music: MusicPlayer?
 
   @Published var downloads: [DownloadSnapshot] = []
 
@@ -92,6 +93,7 @@ final class AppModel: ObservableObject {
     } else {
       playback = nil
     }
+    music = engine.map { MusicPlayer(engine: $0, downloadManager: downloadManager) }
 
     wirePlayback()
   }
@@ -265,9 +267,29 @@ final class AppModel: ObservableObject {
 
   func play(_ item: MediaItem, resume: Bool = true) {
     guard let playback, let session else { return }
+    music?.stop()
     selectedItem = nil
     playback.start(item: item, session: session, resume: resume)
     playerVisible = true
+  }
+
+  func playMusic(tracks: [MediaItem], startingAt: Int = 0, shuffled: Bool = false) {
+    guard let music, let session, !tracks.isEmpty else { return }
+    let start = tracks.indices.contains(startingAt) ? startingAt : 0
+    if let current = music.current?.id, tracks[start].id == current, !shuffled {
+      music.togglePlayPause()
+      return
+    }
+    music.stop()
+    playback?.close()
+    playerVisible = false
+    music.play(
+      tracks: tracks,
+      startingAt: start,
+      session: session,
+      shuffled: shuffled,
+      isOnline: { [weak self] in self?.isOnline ?? false }
+    )
   }
 
   // MARK: - Outbox
@@ -352,6 +374,33 @@ final class AppModel: ObservableObject {
 
   func enqueueDownload(_ item: MediaItem) {
     Task { await downloadManager?.enqueue(item: item) }
+  }
+
+  /// A movie, every episode of a show, or every track of an album.
+  func download(_ item: MediaItem) {
+    for piece in downloadables(for: item) {
+      enqueueDownload(piece)
+    }
+  }
+
+  func isFullyDownloaded(_ item: MediaItem) -> Bool {
+    let pieces = downloadables(for: item)
+    guard !pieces.isEmpty else { return false }
+    return pieces.allSatisfy { downloadSnapshot(for: $0.id)?.state == .completed }
+  }
+
+  private func downloadables(for item: MediaItem) -> [MediaItem] {
+    switch item.type {
+    case .movie, .episode, .audio:
+      return [item]
+    case .series:
+      let seasons = library?.seasonsBySeries[item.id] ?? []
+      return seasons.flatMap { library?.episodesBySeason[$0.id] ?? [] }
+    case .musicAlbum:
+      return library?.tracksByAlbum[item.id] ?? []
+    case .season:
+      return library?.episodesBySeason[item.id] ?? []
+    }
   }
 
   func pauseDownload(_ itemId: String) {
