@@ -48,8 +48,7 @@ struct RootView: View {
     Group {
       switch app.phase {
       case .booting:
-        ProgressView()
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        OpeningLibraryView()
       case .loggedOut:
         LoginView()
       case .loggedIn:

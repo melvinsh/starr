@@ -245,6 +245,17 @@ final class AppModel: ObservableObject {
     selectedItem = item
   }
 
+  /// Mark a movie or episode finished. It leaves Continue Watching and the outbox tells Jellyfin.
+  func markSeen(_ item: MediaItem) {
+    guard item.type == .movie || item.type == .episode, !item.userData.played, let libraryStore else { return }
+    let position = item.runtimeTicks ?? item.userData.positionTicks
+    Task {
+      try? await libraryStore.markPlayback(itemId: item.id, positionTicks: position, played: true)
+      await loadCachedLibrary()
+      await flushOutbox()
+    }
+  }
+
   func closeDetail() {
     selectedItem = nil
     Task { await loadCachedLibrary() }

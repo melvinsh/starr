@@ -171,6 +171,31 @@ public actor JellyfinClient: JellyfinAPI {
 
   // MARK: Authentication
 
+  /// Asks the server who it is. The same public request runs again inside `authenticate`.
+  public static func probe(
+    serverURL: URL,
+    customHeaders: [String: String] = [:],
+    urlSession injectedSession: URLSession? = nil
+  ) async throws -> PublicSystemInfo {
+    let ownsSession = injectedSession == nil
+    let session = injectedSession ?? makeProbeSession()
+    defer {
+      if ownsSession { session.invalidateAndCancel() }
+    }
+    var request = URLRequest(url: serverURL.appending(path: "System/Info/Public"))
+    request.timeoutInterval = 10
+    Endpoints.apply(
+      headers: Endpoints.mergedHeaders(custom: customHeaders, authorization: nil),
+      to: &request
+    )
+    let data = try await perform(request, with: session, authorized: false)
+    do {
+      return try JSONDecoder().decode(PublicSystemInfo.self, from: data)
+    } catch {
+      throw JellyfinError.decoding(error.localizedDescription)
+    }
+  }
+
   public static func authenticate(
     serverURL: URL,
     username: String,
@@ -179,24 +204,13 @@ public actor JellyfinClient: JellyfinAPI {
     customHeaders: [String: String] = [:],
     urlSession injectedSession: URLSession? = nil
   ) async throws -> JellyfinSession {
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.timeoutIntervalForRequest = 10
-    configuration.timeoutIntervalForResource = 30
-    let probeSession = injectedSession ?? URLSession(configuration: configuration)
+    let ownsSession = injectedSession == nil
+    let probeSession = injectedSession ?? makeProbeSession()
     defer {
-      if injectedSession == nil {
-        probeSession.invalidateAndCancel()
-      }
+      if ownsSession { probeSession.invalidateAndCancel() }
     }
 
-    let publicURL = serverURL.appending(path: "System/Info/Public")
-    var publicRequest = URLRequest(url: publicURL)
-    publicRequest.timeoutInterval = 10
-    Endpoints.apply(
-      headers: Endpoints.mergedHeaders(custom: customHeaders, authorization: nil),
-      to: &publicRequest
-    )
-    _ = try await perform(publicRequest, with: probeSession, authorized: false)
+    _ = try await probe(serverURL: serverURL, customHeaders: customHeaders, urlSession: probeSession)
 
     var loginRequest = URLRequest(url: serverURL.appending(path: "Users/AuthenticateByName"))
     loginRequest.httpMethod = "POST"
@@ -403,6 +417,13 @@ public actor JellyfinClient: JellyfinAPI {
 
   private func perform(_ request: URLRequest, with session: URLSession, authorized: Bool) async throws -> Data {
     try await Self.perform(request, with: session, authorized: authorized)
+  }
+
+  private static func makeProbeSession() -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.timeoutIntervalForRequest = 10
+    configuration.timeoutIntervalForResource = 30
+    return URLSession(configuration: configuration)
   }
 
   private static func humanMessage(for error: URLError) -> String {

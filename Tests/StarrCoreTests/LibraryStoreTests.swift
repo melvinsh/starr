@@ -83,6 +83,32 @@ struct LibraryStoreTests {
     #expect(snapshot.item(id: "ep1")?.userData.played == true)
   }
 
+  @Test func markingSeenDropsEpisodeFromContinueWatching() async throws {
+    let (db, directory) = try makeDatabase()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LibraryStore(db: db)
+
+    try await store.replaceLibrary(items: [
+      item("series1", type: .series),
+      item("season1", type: .season, seriesId: "series1", index: 1),
+      item(
+        "ep1",
+        type: .episode,
+        seriesId: "series1",
+        seasonId: "season1",
+        index: 1,
+        position: 400_000_000,
+        lastPlayed: "2024-01-01T00:00:00Z"
+      ),
+    ])
+    #expect(try await store.snapshot().continueWatching.map(\.id) == ["ep1"])
+
+    try await store.markPlayback(itemId: "ep1", positionTicks: 1_500_000_000, played: true)
+    let after = try await store.snapshot()
+    #expect(after.continueWatching.isEmpty)
+    #expect(after.item(id: "ep1")?.userData.played == true)
+  }
+
   // MARK: - Grouping
 
   @Test func snapshotGroupsByTypeAndThreshold() async throws {

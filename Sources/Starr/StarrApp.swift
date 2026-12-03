@@ -1,4 +1,5 @@
 import AetherEngine
+import AppKit
 import SwiftUI
 
 @main
@@ -25,5 +26,19 @@ struct StarrApp: App {
       .frame(minWidth: 900, minHeight: 600)
     }
     .defaultSize(width: 1200, height: 800)
+  }
+}
+
+struct OpeningLibraryView: View {
+  var body: some View {
+    VStack(spacing: 16) {
+      Image(nsImage: NSApp.applicationIconImage)
+        .resizable()
+        .frame(width: 72, height: 72)
+      ProgressView()
+      Text("Opening your library")
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 }

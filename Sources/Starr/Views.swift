@@ -73,6 +73,7 @@ struct PosterCard: View {
   var width: CGFloat = 160
   var height: CGFloat = 240
   var expands: Bool = false
+  var allowsMarkSeen: Bool = false
   var onTap: (() -> Void)? = nil
   @State private var hovered = false
 
@@ -102,35 +103,53 @@ struct PosterCard: View {
   }
 
   var body: some View {
-    Button {
-      if let onTap {
-        onTap()
-      } else {
-        app.openDetail(item)
-      }
-    } label: {
-      VStack(alignment: .leading, spacing: 6) {
-        artworkView
-        Text(item.name)
-          .font(.callout)
-          .lineLimit(2)
-          .foregroundStyle(.primary)
-        if let subtitle {
-          Text(subtitle)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+    ZStack(alignment: .topTrailing) {
+      Button {
+        if let onTap {
+          onTap()
         } else {
-          Text(" ")
-            .font(.caption)
-            .hidden()
+          app.openDetail(item)
         }
+      } label: {
+        VStack(alignment: .leading, spacing: 6) {
+          artworkView
+          Text(item.name)
+            .font(.callout)
+            .lineLimit(2)
+            .foregroundStyle(.primary)
+          if let subtitle {
+            Text(subtitle)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          } else {
+            Text(" ")
+              .font(.caption)
+              .hidden()
+          }
+        }
+        .frame(width: expands ? nil : width, alignment: .leading)
+        .frame(maxWidth: expands ? .infinity : nil, alignment: .leading)
+        .contentShape(Rectangle())
       }
-      .frame(width: expands ? nil : width, alignment: .leading)
-      .frame(maxWidth: expands ? .infinity : nil, alignment: .leading)
-      .contentShape(Rectangle())
+      .buttonStyle(.plain)
+
+      if allowsMarkSeen && hovered && !item.userData.played {
+        Button {
+          app.markSeen(item)
+        } label: {
+          Label("Seen", systemImage: "checkmark")
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.black.opacity(0.75), in: Capsule())
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+        .padding(8)
+        .accessibilityLabel("Mark as seen")
+      }
     }
-    .buttonStyle(.plain)
     .scaleEffect(hovered ? 1.03 : 1)
     .zIndex(hovered ? 1 : 0)
     .onHover { hovering in
@@ -200,15 +219,61 @@ struct HomeView: View {
     searchText.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
+  /// No cached movies or shows yet. A sync in progress, or a failed sync, should not look like an empty shelf.
+  private var libraryIsEmpty: Bool {
+    guard let library = app.library else { return true }
+    return library.movies.isEmpty && library.series.isEmpty
+      && library.continueWatching.isEmpty && library.recent.isEmpty
+  }
+
+  private func libraryStatus<Actions: View>(
+    _ message: String,
+    systemImage: String,
+    showsProgress: Bool,
+    @ViewBuilder actions: () -> Actions = { EmptyView() }
+  ) -> some View {
+    VStack(spacing: 12) {
+      if showsProgress {
+        ProgressView()
+          .controlSize(.large)
+      } else {
+        Image(systemName: systemImage)
+          .font(.system(size: 28))
+          .foregroundStyle(.secondary)
+      }
+      Text(message)
+        .foregroundStyle(.secondary)
+      actions()
+    }
+    .frame(maxWidth: .infinity, minHeight: 280)
+  }
+
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 32) {
         Text("Home")
           .font(.largeTitle.bold())
 
-        if let library = app.library {
+        if libraryIsEmpty && app.isSyncing {
+          libraryStatus(
+            "Syncing your library",
+            systemImage: "arrow.triangle.2.circlepath",
+            showsProgress: true
+          )
+        } else if libraryIsEmpty && !app.isOnline {
+          libraryStatus(
+            "Starr can't reach the server.",
+            systemImage: "wifi.slash",
+            showsProgress: false
+          ) {
+            Button("Sync now") {
+              Task { await app.refreshLibrary() }
+            }
+            .buttonStyle(.borderedProminent)
+          }
+        } else if let library = app.library {
           if query.isEmpty {
-            mediaRow("Continue Watching", items: library.continueWatching)
+            mediaRow("Continue Watching", items: library.continueWatching, allowsMarkSeen: true)
             mediaRow("Recently Added", items: library.recent)
           } else {
             mediaRow("Movies", items: library.movies.filter { matches($0, query) })
@@ -224,7 +289,7 @@ struct HomeView: View {
     }
   }
 
-  private func mediaRow(_ title: String, items: [MediaItem]) -> some View {
+  private func mediaRow(_ title: String, items: [MediaItem], allowsMarkSeen: Bool = false) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(title)
         .font(.title2.bold())
@@ -236,7 +301,10 @@ struct HomeView: View {
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(alignment: .top, spacing: 16) {
             ForEach(items) { item in
-              PosterCard(item: item) {
+              PosterCard(
+                item: item,
+                allowsMarkSeen: allowsMarkSeen || item.type == .movie
+              ) {
                 if item.type == .series {
                   onOpenSeries(item)
                 } else {
@@ -282,7 +350,7 @@ struct MoviesView: View {
             spacing: 20
           ) {
             ForEach(items) { item in
-              PosterCard(item: item, expands: true)
+              PosterCard(item: item, expands: true, allowsMarkSeen: true)
             }
           }
         }

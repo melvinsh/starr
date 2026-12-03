@@ -109,6 +109,35 @@ struct APITests {
     #expect(object["Pw"] as? String == "")
   }
 
+  @Test func decodesPublicSystemInfo() throws {
+    let json = #"{"ServerName":"Home","Version":"10.10.7","ProductName":"Jellyfin Server","Id":"abc"}"#
+    let info = try JSONDecoder().decode(PublicSystemInfo.self, from: Data(json.utf8))
+    #expect(info.serverName == "Home")
+    #expect(info.version == "10.10.7")
+    #expect(info.productName == "Jellyfin Server")
+    #expect(info.id == "abc")
+  }
+
+  @Test func probeReadsServerNameAndSendsHeaders() async throws {
+    MockURLProtocol.handler = { request in
+      #expect(request.url?.path == "/System/Info/Public")
+      #expect(request.value(forHTTPHeaderField: "CF-Access-Client-Id") == "cid")
+      let json = #"{"ServerName":"Living Room","Version":"10.10.7","ProductName":"Jellyfin Server"}"#
+      return mockResponse(for: request, status: 200, body: json)
+    }
+    defer { MockURLProtocol.handler = nil }
+
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MockURLProtocol.self]
+    let urlSession = URLSession(configuration: configuration)
+    let info = try await JellyfinClient.probe(
+      serverURL: URL(string: "http://example.test")!,
+      customHeaders: ["CF-Access-Client-Id": "cid"],
+      urlSession: urlSession
+    )
+    #expect(info.serverName == "Living Room")
+  }
+
   // MARK: - Fixture decoding
 
   @Test func decodesLibraryFixture() throws {
