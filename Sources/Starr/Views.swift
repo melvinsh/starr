@@ -1261,18 +1261,43 @@ struct DownloadsView: View {
   let searchText: String
   @State private var filter: DownloadFilter = .all
 
-  private var filtered: [DownloadSnapshot] {
+  private struct DownloadSection: Identifiable {
+    let kind: DownloadGroup.Kind
+    let title: String
+    let groups: [DownloadGroup]
+
+    var id: DownloadGroup.Kind { kind }
+  }
+
+  private var stateFiltered: [DownloadSnapshot] {
     app.downloads.filter { snapshot in
       switch filter {
-      case .all: break
-      case .active:
-        if snapshot.state == .completed { return false }
-      case .completed:
-        if snapshot.state != .completed { return false }
+      case .all: return true
+      case .active: return snapshot.state != .completed
+      case .completed: return snapshot.state == .completed
       }
-      guard !searchText.isEmpty else { return true }
-      guard let item = app.library?.item(id: snapshot.itemId) else { return false }
-      return matches(item, searchText)
+    }
+  }
+
+  private var sections: [DownloadSection] {
+    let groups = DownloadGrouping.groups(
+      downloads: stateFiltered,
+      items: app.library?.itemsById ?? [:],
+      searchText: searchText
+    )
+    return DownloadGroup.Kind.allCases.compactMap { kind in
+      let matching = groups.filter { $0.kind == kind }
+      guard !matching.isEmpty else { return nil }
+      return DownloadSection(kind: kind, title: sectionTitle(for: kind), groups: matching)
+    }
+  }
+
+  private func sectionTitle(for kind: DownloadGroup.Kind) -> String {
+    switch kind {
+    case .series: return "Shows"
+    case .album: return "Music"
+    case .movie: return "Movies"
+    case .other: return "Other"
     }
   }
 
@@ -1281,6 +1306,7 @@ struct DownloadsView: View {
   }
 
   var body: some View {
+    let downloadSections = sections
     ScrollView {
       VStack(alignment: .leading, spacing: 20) {
         HStack(alignment: .firstTextBaseline) {
@@ -1303,7 +1329,7 @@ struct DownloadsView: View {
         .labelsHidden()
         .frame(width: 280)
 
-        if filtered.isEmpty {
+        if downloadSections.isEmpty {
           ContentUnavailableView(
             app.downloads.isEmpty ? "No downloads yet" : "Nothing here",
             systemImage: "arrow.down.circle",
@@ -1315,9 +1341,24 @@ struct DownloadsView: View {
           )
           .frame(maxWidth: .infinity, minHeight: 320)
         } else {
-          LazyVStack(spacing: 12) {
-            ForEach(filtered) { snapshot in
-              DownloadRow(snapshot: snapshot)
+          LazyVStack(alignment: .leading, spacing: 24) {
+            ForEach(downloadSections) { section in
+              VStack(alignment: .leading, spacing: 10) {
+                Text(section.title)
+                  .font(.title2.bold())
+
+                if section.kind == .series || section.kind == .album {
+                  ForEach(section.groups) { group in
+                    DownloadGroupCard(group: group)
+                  }
+                } else {
+                  ForEach(section.groups) { group in
+                    ForEach(group.entries) { entry in
+                      DownloadRow(entry: entry)
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -1328,14 +1369,312 @@ struct DownloadsView: View {
   }
 }
 
-struct DownloadRow: View {
+struct DownloadGroupCard: View {
   @EnvironmentObject private var app: AppModel
-  let snapshot: DownloadSnapshot
+  let group: DownloadGroup
+  @State private var expanded = true
+
+  private var artwork: (id: String, tag: String?) {
+    if let parent = group.parent {
+      return group.kind == .album
+        ? albumArtwork(parent, library: app.library)
+        : posterArtwork(parent, library: app.library)
+    }
+    if let item = group.entries.first?.item {
+      return group.kind == .album
+        ? albumArtwork(item, library: app.library)
+        : posterArtwork(item, library: app.library)
+    }
+    return (group.entries.first?.id ?? group.id, nil)
+  }
+
+  private var artworkSize: CGSize {
+    group.kind == .album ? CGSize(width: 52, height: 52) : CGSize(width: 40, height: 60)
+  }
+
+  private var summary: String {
+    let count = group.itemCount
+    let noun: String
+    switch group.kind {
+    case .series: noun = count == 1 ? "episode" : "episodes"
+    case .album: noun = count == 1 ? "track" : "tracks"
+    case .movie, .other: noun = count == 1 ? "item" : "items"
+    }
+    var parts = ["\(count) \(noun)"]
+    if let bytes = formatBytes(group.isComplete ? group.totalBytes : group.bytesDownloaded) {
+      parts.append(bytes)
+    }
+    return parts.joined(separator: " · ")
+  }
+
+  private var entryIds: [String] {
+    group.entries.map(\.id)
+  }
+
+  private var pausableIds: [String] {
+    group.entries
+      .filter { $0.snapshot.state == .queued || $0.snapshot.state == .downloading }
+      .map(\.id)
+  }
+
+  private var resumableIds: [String] {
+    group.entries
+      .filter { $0.snapshot.state == .paused || $0.snapshot.state == .failed }
+      .map(\.id)
+  }
+
+  private var progressTint: Color {
+    if group.hasFailure { return .red }
+    if group.activeCount > 0 { return .accentColor }
+    if group.pausedCount > 0 { return .orange }
+    return .accentColor
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 12) {
+        Button {
+          withAnimation(.easeOut(duration: 0.16)) { expanded.toggle() }
+        } label: {
+          HStack(spacing: 12) {
+            Image(systemName: "chevron.right")
+              .font(.caption.weight(.bold))
+              .foregroundStyle(.secondary)
+              .rotationEffect(expanded ? .degrees(90) : .zero)
+              .frame(width: 10)
+
+            CachedImage(itemId: artwork.id, tag: artwork.tag, kind: .primary, maxWidth: 400)
+              .frame(width: artworkSize.width, height: artworkSize.height)
+
+            VStack(alignment: .leading, spacing: 3) {
+              Text(group.title)
+                .font(.headline)
+                .lineLimit(1)
+              if let subtitle = group.subtitle {
+                Text(subtitle)
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+              }
+              Text(summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(expanded ? "Collapse \(group.title)" : "Expand \(group.title)")
+
+        status
+
+        Menu {
+          menu
+        } label: {
+          Image(systemName: "ellipsis.circle")
+            .frame(width: 24, height: 24)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Download options")
+        .accessibilityLabel("Download options")
+      }
+      .padding(12)
+
+      if !group.isComplete {
+        ProgressView(value: group.progress)
+          .tint(progressTint)
+          .padding(.horizontal, 12)
+          .padding(.bottom, 10)
+      }
+
+      if expanded {
+        Divider()
+          .padding(.leading, 34)
+        VStack(spacing: 0) {
+          ForEach(group.entries) { entry in
+            DownloadEntryRow(entry: entry, kind: group.kind)
+            if entry.id != group.entries.last?.id {
+              Divider()
+                .padding(.leading, 48)
+            }
+          }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+      }
+    }
+    .background(.quaternary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+
+  @ViewBuilder
+  private var status: some View {
+    if group.isComplete {
+      DownloadedBadge()
+    } else if group.hasFailure {
+      Text("\(group.failedCount) failed")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.red)
+    } else if group.activeCount > 0 {
+      Text(group.activeCount == group.itemCount ? "Downloading" : "\(group.completedCount) of \(group.itemCount)")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(Color.accentColor)
+    } else if group.pausedCount > 0 {
+      Text("Paused")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.orange)
+    } else {
+      Text("\(group.completedCount) of \(group.itemCount)")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+    }
+  }
+
+  @ViewBuilder
+  private var menu: some View {
+    if group.activeCount > 0 {
+      Button("Pause All") { app.pauseDownloads(pausableIds) }
+    }
+    if group.pausedCount > 0 || group.failedCount > 0 {
+      Button("Resume All") { app.resumeDownloads(resumableIds) }
+    }
+    if group.activeCount > 0 || group.pausedCount > 0 || group.failedCount > 0 {
+      Divider()
+    }
+    Button("Remove Downloads", role: .destructive) { app.deleteDownloads(entryIds) }
+  }
+}
+
+struct DownloadEntryRow: View {
+  @EnvironmentObject private var app: AppModel
+  let entry: DownloadEntry
+  let kind: DownloadGroup.Kind
   @State private var hovered = false
 
-  private var item: MediaItem? {
-    app.library?.item(id: snapshot.itemId)
+  private var item: MediaItem? { entry.item }
+  private var snapshot: DownloadSnapshot { entry.snapshot }
+
+  private var artwork: (id: String, tag: String?) {
+    guard let item else { return (entry.id, nil) }
+    return kind == .album
+      ? albumArtwork(item, library: app.library)
+      : posterArtwork(item, library: app.library)
   }
+
+  private var artworkSize: CGSize {
+    kind == .album ? CGSize(width: 36, height: 36) : CGSize(width: 64, height: 36)
+  }
+
+  private var code: String? {
+    guard let item else { return nil }
+    switch item.type {
+    case .episode:
+      guard let season = item.parentIndexNumber, let episode = item.indexNumber else { return nil }
+      return "S\(season) E\(episode)"
+    case .audio:
+      return item.indexNumber.map(String.init)
+    case .movie, .series, .season, .musicAlbum:
+      return nil
+    }
+  }
+
+  var body: some View {
+    HStack(spacing: 10) {
+      Button {
+        if let item { app.openDetail(item) }
+      } label: {
+        HStack(spacing: 10) {
+          Text(code ?? "–")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(width: 46, alignment: .trailing)
+
+          CachedImage(itemId: artwork.id, tag: artwork.tag, kind: .primary, maxWidth: 400)
+            .frame(width: artworkSize.width, height: artworkSize.height)
+
+          VStack(alignment: .leading, spacing: 3) {
+            Text(item?.name ?? entry.id)
+              .font(.body)
+              .lineLimit(1)
+            HStack(spacing: 8) {
+              Text(downloadStateLabel(snapshot.state))
+                .font(.caption)
+                .foregroundStyle(downloadStateColor(snapshot.state))
+              Text("\(formatBytes(snapshot.bytesDownloaded) ?? "0") / \(formatBytes(snapshot.totalBytes) ?? "?")")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            if snapshot.state != .completed {
+              ProgressView(value: snapshot.progress)
+                .tint(downloadStateColor(snapshot.state))
+                .frame(maxWidth: 220)
+            }
+            if let error = snapshot.error {
+              Text(error)
+                .font(.caption)
+                .foregroundStyle(.red)
+                .lineLimit(1)
+            }
+          }
+          Spacer(minLength: 8)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .disabled(item == nil)
+
+      HStack(spacing: 6) {
+        switch snapshot.state {
+        case .queued, .downloading:
+          iconButton("pause.fill", help: "Pause") { app.pauseDownload(entry.id) }
+          iconButton("xmark", help: "Cancel") { app.deleteDownload(entry.id) }
+        case .paused:
+          iconButton("play.fill", help: "Resume") { app.resumeDownload(entry.id) }
+          iconButton("xmark", help: "Cancel") { app.deleteDownload(entry.id) }
+        case .failed:
+          iconButton("arrow.clockwise", help: "Retry") { app.resumeDownload(entry.id) }
+          iconButton("trash", help: "Remove") { app.deleteDownload(entry.id) }
+        case .completed:
+          if let item {
+            iconButton("play.fill", help: "Play") { app.playDownload(item) }
+          }
+          iconButton("trash", help: "Remove download") { app.deleteDownload(entry.id) }
+        }
+      }
+    }
+    .padding(.vertical, 4)
+    .padding(.horizontal, 6)
+    .background(
+      hovered ? Color.primary.opacity(0.06) : Color.clear,
+      in: RoundedRectangle(cornerRadius: 8)
+    )
+    .onHover { hovered = $0 }
+  }
+
+  private func iconButton(
+    _ systemImage: String,
+    help: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Image(systemName: systemImage)
+        .frame(width: 24, height: 24)
+    }
+    .buttonStyle(.bordered)
+    .controlSize(.small)
+    .help(help)
+    .accessibilityLabel(help)
+  }
+}
+
+struct DownloadRow: View {
+  @EnvironmentObject private var app: AppModel
+  let entry: DownloadEntry
+  @State private var hovered = false
+
+  private var snapshot: DownloadSnapshot { entry.snapshot }
+  private var item: MediaItem? { entry.item }
 
   private var artwork: (id: String, tag: String?) {
     if let item {
@@ -1400,7 +1739,7 @@ struct DownloadRow: View {
           Button("Remove", role: .destructive) { app.deleteDownload(snapshot.itemId) }
         case .completed:
           if let item {
-            Button("Play") { app.play(item) }
+            Button("Play") { app.playDownload(item) }
           }
           Button("Delete", role: .destructive) { app.deleteDownload(snapshot.itemId) }
         }

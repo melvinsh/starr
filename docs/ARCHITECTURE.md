@@ -8,7 +8,7 @@ Starr is one Swift package with two targets. `Starr` is the SwiftUI app;
 | Module | Responsibility | Key types |
 | --- | --- | --- |
 | `Starr` | Views, app state, playback surfaces, window-level key handling | `StarrApp`, `RootView`, `AppModel`, `PlaybackController`, `MusicPlayer`, `ImageCache`, `LoginView`, `PlayerView` |
-| `StarrCore` | Jellyfin API, DTO mapping, persistence, downloads, playback policy, queue math | `JellyfinClient`, `Endpoints`, `Models`, `LibraryService`, `LibraryStore`, `DownloadManager`, `ProgressSync`, `PlaybackRules`, `MusicQueue`, `SessionStore`, `CustomHeaders`, `StarrDatabase` |
+| `StarrCore` | Jellyfin API, DTO mapping, persistence, downloads, playback policy, queue math | `JellyfinClient`, `Endpoints`, `Models`, `LibraryService`, `LibraryStore`, `DownloadManager`, `DownloadGrouping`, `ProgressSync`, `PlaybackRules`, `MusicQueue`, `SessionStore`, `CustomHeaders`, `StarrDatabase` |
 
 `StarrCore` has no SwiftUI or AppKit imports, so its tests are pure and fast.
 `Tests/StarrCoreTests` covers API shapes, URL building, header parsing, store
@@ -117,6 +117,7 @@ persisted per chunk, which is what makes a crash survivable:
   when the network is back.
 
 `reconcileInterruptedDownloads` runs at boot and requeues the resumable ones.
+`DownloadGrouping` builds the show and album groups that the Downloads view renders.
 
 ### Image cache
 

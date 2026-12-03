@@ -35,6 +35,7 @@ local demo server, not a real catalogue.
 - Seen and downloaded markers, each with its own undo.
 - Direct play for video with external subtitles. Playback resumes where you left
   off and reports progress back to the server.
+- Downloads grouped by show and album, with per-group progress and bulk removal.
 - Downloads pick up where they stopped instead of starting over.
 - Music queue with shuffle and repeat, using downloaded tracks when present.
 - Custom request headers, for a reverse proxy or a Cloudflare Access service

@@ -305,6 +305,17 @@ final class AppModel: ObservableObject {
     )
   }
 
+  /// Start a downloaded row with the right player: tracks join the album queue, video opens the player.
+  func playDownload(_ item: MediaItem) {
+    guard item.type == .audio else {
+      play(item)
+      return
+    }
+    let tracks = item.albumId.flatMap { library?.tracksByAlbum[$0] } ?? [item]
+    let index = tracks.firstIndex { $0.id == item.id } ?? 0
+    playMusic(tracks: tracks, startingAt: index)
+  }
+
   // MARK: - Global playback key
 
   /// Space pauses or resumes music from anywhere in the window. The video player owns its own
@@ -470,6 +481,30 @@ final class AppModel: ObservableObject {
 
   func deleteDownload(_ itemId: String) {
     Task { await downloadManager?.delete(itemId: itemId) }
+  }
+
+  func pauseDownloads(_ itemIds: [String]) {
+    Task {
+      for itemId in itemIds {
+        await downloadManager?.pause(itemId: itemId)
+      }
+    }
+  }
+
+  func resumeDownloads(_ itemIds: [String]) {
+    Task {
+      for itemId in itemIds {
+        await downloadManager?.resume(itemId: itemId)
+      }
+    }
+  }
+
+  func deleteDownloads(_ itemIds: [String]) {
+    Task {
+      for itemId in itemIds {
+        await downloadManager?.delete(itemId: itemId)
+      }
+    }
   }
 
   // MARK: - Reachability
