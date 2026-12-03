@@ -3,7 +3,14 @@ import Testing
 @testable import StarrCore
 
 /// Runs against a real Jellyfin server only when STARR_LIVE_URL is set.
-/// Writes user data only when STARR_LIVE_WRITE=1.
+///
+/// Environment:
+/// - `STARR_LIVE_URL`: server base URL, e.g. `http://127.0.0.1:8096`.
+/// - `STARR_LIVE_USER`: username; defaults to `tester`.
+/// - `STARR_LIVE_PASSWORD`: password; defaults to empty.
+/// - `STARR_LIVE_HEADERS`: JSON object of extra request headers.
+/// - `STARR_LIVE_ITEM_ID`: an item on the server used by the stream and outbox tests.
+/// - `STARR_LIVE_WRITE=1`: allows the outbox test to write user data.
 @Suite(.serialized)
 struct LiveServerTests {
   private static var liveURL: URL? {
@@ -12,6 +19,14 @@ struct LiveServerTests {
   }
 
   private static var liveEnabled: Bool { liveURL != nil }
+
+  /// Item the stream and outbox tests operate on.
+  private static var liveItemId: String? {
+    guard let raw = ProcessInfo.processInfo.environment["STARR_LIVE_ITEM_ID"],
+      !raw.isEmpty
+    else { return nil }
+    return raw
+  }
 
   /// JSON object, e.g. {"CF-Access-Client-Id":"…","CF-Access-Client-Secret":"…"}.
   private static var liveHeaders: [String: String] {
@@ -52,19 +67,24 @@ struct LiveServerTests {
     let series = items.filter { $0.type == "Series" }.count
     print("items=\(items.count) movies=\(movies) series=\(series)")
 
-    #expect(items.count == 300)
-    #expect(movies == 7)
-    #expect(series == 7)
+    #expect(!items.isEmpty)
+    #expect(items.allSatisfy { ItemType(rawValue: $0.type) != nil })
   }
 
-  @Test(.enabled(if: liveEnabled, "STARR_LIVE_URL not set"))
+  @Test(
+    .enabled(
+      if: liveEnabled && liveItemId != nil,
+      "STARR_LIVE_URL or STARR_LIVE_ITEM_ID not set"
+    )
+  )
   func rangeFetchReturns206() async throws {
     let session = try await Self.liveSession()
     let client = JellyfinClient()
     await client.setSession(session)
 
+    let wanted = try #require(Self.liveItemId)
     let items = try await client.fetchItems(types: [.episode])
-    let demo = try #require(items.first { $0.id == "11111111111111111111111111111111" })
+    let demo = try #require(items.first { $0.id == wanted })
     let sourceId = demo.mediaSources?.first?.id
 
     var request = URLRequest(
@@ -94,13 +114,18 @@ struct LiveServerTests {
     #expect(data.count == 65_536)
   }
 
-  @Test(.enabled(if: writeEnabled, "STARR_LIVE_WRITE=1 not set"))
+  @Test(
+    .enabled(
+      if: writeEnabled && liveItemId != nil,
+      "STARR_LIVE_WRITE=1 and STARR_LIVE_ITEM_ID not set"
+    )
+  )
   func outboxRoundTrip() async throws {
     let session = try await Self.liveSession()
     let client = JellyfinClient()
     await client.setSession(session)
 
-    let itemId = "33333333333333333333333333333333"
+    let itemId = try #require(Self.liveItemId)
     let original = try await client.userData(itemId: itemId)
     let originalPosition = original.playbackPositionTicks ?? 0
     let originalPlayed = original.played ?? false

@@ -1,4 +1,5 @@
-export DEVELOPER_DIR := /Applications/Xcode.app/Contents/Developer
+DEVELOPER_DIR ?= /Applications/Xcode.app/Contents/Developer
+export DEVELOPER_DIR
 
 APP := dist/Starr.app
 ICON := Resources/AppIcon.icns

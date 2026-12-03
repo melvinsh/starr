@@ -33,7 +33,7 @@
         {
           "Protocol": "File",
           "Id": "11111111111111111111111111111111",
-          "Path": "/home/user/Media/Shows/Sample Show/Season 1/Sample.Show.S01E01.1080p.WEBRip.H.264-beats.mp4",
+          "Path": "/media/Shows/Sample Show/Season 1/Sample.Show.S01E01.1080p.WEBRip.H.264-beats.mp4",
           "Type": "Default",
           "Container": "mp4",
           "Size": 594018059,
@@ -80,7 +80,7 @@
               "IsExternal": true,
               "IsTextSubtitleStream": true,
               "SupportsExternalStream": true,
-              "Path": "/home/user/Media/Shows/Sample Show/Season 1/Sample.Show.S01E01.1080p.WEBRip.H.264-beats.en.hi.srt"
+              "Path": "/media/Shows/Sample Show/Season 1/Sample.Show.S01E01.1080p.WEBRip.H.264-beats.en.hi.srt"
             },
             {
               "Codec": "h264",
@@ -194,7 +194,7 @@
         {
           "Protocol": "File",
           "Id": "22222222222222222222222222222222",
-          "Path": "/home/user/Media/Shows/Demo Series (2026)/Season 1/Demo.Series.2026.S01E01.1080p.WEBRip.x265-KONTRAST.mkv",
+          "Path": "/media/Shows/Demo Series (2026)/Season 1/Demo.Series.2026.S01E01.1080p.WEBRip.x265-KONTRAST.mkv",
           "Type": "Default",
           "Container": "mkv",
           "Size": 1405502401,
@@ -241,7 +241,7 @@
               "IsExternal": true,
               "IsTextSubtitleStream": true,
               "SupportsExternalStream": true,
-              "Path": "/home/user/Media/Shows/Demo Series (2026)/Season 1/Demo.Series.2026.S01E01.1080p.WEBRip.x265-KONTRAST.en.srt"
+              "Path": "/media/Shows/Demo Series (2026)/Season 1/Demo.Series.2026.S01E01.1080p.WEBRip.x265-KONTRAST.en.srt"
             },
             {
               "Codec": "hevc",

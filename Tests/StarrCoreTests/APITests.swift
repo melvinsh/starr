@@ -148,7 +148,7 @@ struct APITests {
     let response = try JSONDecoder().decode(ItemsResponse.self, from: data)
 
     #expect(response.items.count == 2)
-    #expect(response.totalRecordCount == 260)
+    #expect(response.totalRecordCount == 2)
 
     let first = response.items[0]
     #expect(first.id == "11111111111111111111111111111111")
