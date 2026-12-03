@@ -1372,7 +1372,7 @@ struct DownloadsView: View {
 struct DownloadGroupCard: View {
   @EnvironmentObject private var app: AppModel
   let group: DownloadGroup
-  @State private var expanded = true
+  @State private var expanded = false
 
   private var artwork: (id: String, tag: String?) {
     if let parent = group.parent {
