@@ -81,6 +81,55 @@ func episodeCode(_ item: MediaItem) -> String? {
   return "S\(season) E\(episode)"
 }
 
+// MARK: - Status badges
+
+/// Played in Jellyfin. An eye and the word "Seen" — never a checkmark.
+struct SeenBadge: View {
+  /// Dark capsule for artwork. Quiet chip for rows and detail text.
+  var onArtwork: Bool = false
+
+  var body: some View {
+    let label = Label("Seen", systemImage: "eye.fill")
+      .font(.caption2.weight(.semibold))
+      .padding(.horizontal, 7)
+      .padding(.vertical, 3)
+      .help("Seen")
+      .accessibilityLabel("Seen")
+    if onArtwork {
+      label
+        .background(.black.opacity(0.72), in: Capsule())
+        .foregroundStyle(.white)
+    } else {
+      label
+        .background(.quaternary, in: Capsule())
+        .foregroundStyle(.secondary)
+    }
+  }
+}
+
+/// A finished offline copy. The word "Downloaded", never a green check.
+struct DownloadedBadge: View {
+  var onArtwork: Bool = false
+
+  var body: some View {
+    let label = Label("Downloaded", systemImage: "arrow.down.circle.fill")
+      .font(.caption2.weight(.semibold))
+      .padding(.horizontal, 7)
+      .padding(.vertical, 3)
+      .help("Downloaded")
+      .accessibilityLabel("Downloaded")
+    if onArtwork {
+      label
+        .background(Color.accentColor, in: Capsule())
+        .foregroundStyle(.white)
+    } else {
+      label
+        .background(Color.accentColor.opacity(0.16), in: Capsule())
+        .foregroundStyle(Color.accentColor)
+    }
+  }
+}
+
 // MARK: - Poster card
 
 struct PosterCard: View {
@@ -128,7 +177,7 @@ struct PosterCard: View {
   }
 
   var body: some View {
-    ZStack(alignment: .topTrailing) {
+    ZStack(alignment: .topLeading) {
       Button {
         if let onTap {
           onTap()
@@ -159,37 +208,34 @@ struct PosterCard: View {
       }
       .buttonStyle(.plain)
 
-      if allowsMarkSeen && hovered && !item.userData.played {
-        Button {
-          app.markSeen(item)
-        } label: {
-          Label("Seen", systemImage: "checkmark")
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.black.opacity(0.75), in: Capsule())
-            .foregroundStyle(.white)
+      if hovered {
+        VStack(alignment: .leading, spacing: 6) {
+          if canDownload && !app.isFullyDownloaded(item) {
+            hoverAction("Download", systemImage: "arrow.down") {
+              app.download(item)
+            }
+            .accessibilityLabel("Download")
+          }
+          if app.hasDownload(item) {
+            hoverAction("Remove", systemImage: "trash") {
+              app.removeDownload(item)
+            }
+            .accessibilityLabel("Remove download")
+          }
+          if allowsMarkSeen && !item.userData.played {
+            hoverAction("Seen", systemImage: "eye") {
+              app.markSeen(item)
+            }
+            .accessibilityLabel("Mark as seen")
+          }
+          if item.userData.played, item.type == .movie || item.type == .episode {
+            hoverAction("Unseen", systemImage: "eye.slash") {
+              app.markUnseen(item)
+            }
+            .accessibilityLabel("Mark as unseen")
+          }
         }
-        .buttonStyle(.plain)
         .padding(8)
-        .accessibilityLabel("Mark as seen")
-      }
-    }
-    .overlay(alignment: .topLeading) {
-      if hovered && canDownload && !app.isFullyDownloaded(item) {
-        Button {
-          app.download(item)
-        } label: {
-          Label("Download", systemImage: "arrow.down")
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.black.opacity(0.75), in: Capsule())
-            .foregroundStyle(.white)
-        }
-        .buttonStyle(.plain)
-        .padding(8)
-        .accessibilityLabel("Download")
       }
     }
     .scaleEffect(hovered ? 1.03 : 1)
@@ -214,14 +260,15 @@ struct PosterCard: View {
       }
     }
     .overlay(alignment: .topTrailing) {
-      if item.userData.played {
-        Image(systemName: "checkmark.circle.fill")
-          .font(.body)
-          .symbolRenderingMode(.palette)
-          .foregroundStyle(.white, .green)
-          .padding(6)
-          .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+      VStack(alignment: .trailing, spacing: 4) {
+        if app.isFullyDownloaded(item) {
+          DownloadedBadge(onArtwork: true)
+        }
+        if item.userData.played {
+          SeenBadge(onArtwork: true)
+        }
       }
+      .padding(6)
     }
     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
@@ -232,6 +279,22 @@ struct PosterCard: View {
         stack.frame(width: width, height: height)
       }
     }
+  }
+
+  private func hoverAction(
+    _ title: String,
+    systemImage: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Label(title, systemImage: systemImage)
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.75), in: Capsule())
+        .foregroundStyle(.white)
+    }
+    .buttonStyle(.plain)
   }
 
   private var progressBar: some View {
@@ -492,6 +555,22 @@ struct SeriesDetailView: View {
     return "\(count) season\(count == 1 ? "" : "s")"
   }
 
+  private func seriesAction(
+    _ title: String,
+    systemImage: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Label(title, systemImage: systemImage)
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.black.opacity(0.45), in: Capsule())
+        .foregroundStyle(.white)
+    }
+    .buttonStyle(.plain)
+  }
+
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 0) {
@@ -547,6 +626,18 @@ struct SeriesDetailView: View {
                 }
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.75))
+                HStack(spacing: 8) {
+                  if !seasons.isEmpty && !app.isFullyDownloaded(series) {
+                    seriesAction("Download", systemImage: "arrow.down") {
+                      app.download(series)
+                    }
+                  }
+                  if app.hasDownload(series) {
+                    seriesAction("Remove downloads", systemImage: "trash") {
+                      app.removeDownload(series)
+                    }
+                  }
+                }
               }
               Spacer()
             }
@@ -623,9 +714,10 @@ struct EpisodeRow: View {
                 .font(.body)
                 .lineLimit(1)
               if episode.userData.played {
-                Image(systemName: "checkmark.circle.fill")
-                  .font(.caption)
-                  .foregroundStyle(.green)
+                SeenBadge()
+              }
+              if app.downloadSnapshot(for: episode.id)?.state == .completed {
+                DownloadedBadge()
               }
             }
             HStack(spacing: 8) {
@@ -662,7 +754,38 @@ struct EpisodeRow: View {
       .controlSize(.small)
       .accessibilityLabel("Play")
 
-      if app.downloadSnapshot(for: episode.id) == nil {
+      Button {
+        if episode.userData.played {
+          app.markUnseen(episode)
+        } else {
+          app.markSeen(episode)
+        }
+      } label: {
+        Image(systemName: episode.userData.played ? "eye.slash" : "eye")
+          .frame(width: 26, height: 26)
+      }
+      .buttonStyle(.bordered)
+      .controlSize(.small)
+      .help(episode.userData.played ? "Mark as unseen" : "Mark as seen")
+      .accessibilityLabel(episode.userData.played ? "Mark as unseen" : "Mark as seen")
+
+      if let snapshot = app.downloadSnapshot(for: episode.id) {
+        if snapshot.state != .completed {
+          Text(downloadStateLabel(snapshot.state))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(downloadStateColor(snapshot.state))
+        }
+        Button {
+          app.deleteDownload(episode.id)
+        } label: {
+          Image(systemName: "trash")
+            .frame(width: 26, height: 26)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .help(snapshot.state == .completed ? "Remove download" : "Cancel download")
+        .accessibilityLabel(snapshot.state == .completed ? "Remove download" : "Cancel download")
+      } else {
         Button {
           app.enqueueDownload(episode)
         } label: {
@@ -749,9 +872,21 @@ struct ItemDetailView: View {
 
         HStack(alignment: .top, spacing: 24) {
           let poster = posterArtwork(item, library: app.library)
-          CachedImage(itemId: poster.id, tag: poster.tag, kind: .primary, maxWidth: 400)
-            .frame(width: 160, height: 240)
-            .shadow(radius: 6)
+          ZStack(alignment: .topTrailing) {
+            CachedImage(itemId: poster.id, tag: poster.tag, kind: .primary, maxWidth: 400)
+            VStack(alignment: .trailing, spacing: 4) {
+              if app.isFullyDownloaded(item) {
+                DownloadedBadge(onArtwork: true)
+              }
+              if item.userData.played {
+                SeenBadge(onArtwork: true)
+              }
+            }
+            .padding(6)
+          }
+          .frame(width: 160, height: 240)
+          .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+          .shadow(radius: 6)
 
           VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
@@ -759,6 +894,12 @@ struct ItemDetailView: View {
               if let rating = item.officialRating { Text(rating) }
               if let runtime = formatRuntime(item.runtimeTicks) { Text(runtime) }
               if let code = episodeCode(item) { Text(code) }
+              if item.userData.played {
+                SeenBadge()
+              }
+              if app.isFullyDownloaded(item) {
+                DownloadedBadge()
+              }
             }
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -826,10 +967,21 @@ struct ItemDetailView: View {
         .controlSize(.large)
       }
 
-      if app.downloadSnapshot(for: item.id)?.state == .completed {
-        Label("Offline copy", systemImage: "arrow.down.circle.fill")
-          .font(.caption)
-          .foregroundStyle(.green)
+      if item.type == .movie || item.type == .episode {
+        Button {
+          if item.userData.played {
+            app.markUnseen(item)
+          } else {
+            app.markSeen(item)
+          }
+        } label: {
+          Label(
+            item.userData.played ? "Unseen" : "Seen",
+            systemImage: item.userData.played ? "eye.slash" : "eye"
+          )
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
       }
 
       Spacer()

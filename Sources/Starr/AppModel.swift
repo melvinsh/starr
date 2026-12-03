@@ -258,6 +258,16 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// Clear played state and the resume point, and tell Jellyfin.
+  func markUnseen(_ item: MediaItem) {
+    guard item.type == .movie || item.type == .episode, item.userData.played, let libraryStore else { return }
+    Task {
+      try? await libraryStore.markPlayback(itemId: item.id, positionTicks: 0, played: false)
+      await loadCachedLibrary()
+      await flushOutbox()
+    }
+  }
+
   func closeDetail() {
     selectedItem = nil
     Task { await loadCachedLibrary() }
@@ -387,6 +397,17 @@ final class AppModel: ObservableObject {
     let pieces = downloadables(for: item)
     guard !pieces.isEmpty else { return false }
     return pieces.allSatisfy { downloadSnapshot(for: $0.id)?.state == .completed }
+  }
+
+  func hasDownload(_ item: MediaItem) -> Bool {
+    downloadables(for: item).contains { downloadSnapshot(for: $0.id) != nil }
+  }
+
+  /// Delete every offline copy for a movie, episode, show, or album.
+  func removeDownload(_ item: MediaItem) {
+    for piece in downloadables(for: item) where downloadSnapshot(for: piece.id) != nil {
+      deleteDownload(piece.id)
+    }
   }
 
   private func downloadables(for item: MediaItem) -> [MediaItem] {

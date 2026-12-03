@@ -189,7 +189,8 @@ private struct AlbumCard: View {
         ZStack(alignment: .topTrailing) {
           CachedImage(itemId: art.id, tag: art.tag, kind: .primary, maxWidth: 400)
           if allDownloaded {
-            downloadedBadge
+            DownloadedBadge(onArtwork: true)
+              .padding(6)
           }
         }
         .frame(width: 160, height: 160)
@@ -207,20 +208,22 @@ private struct AlbumCard: View {
       }
       .buttonStyle(.plain)
 
-      if hovered && !allDownloaded {
-        Button {
-          app.download(album)
-        } label: {
-          Label("Download", systemImage: "arrow.down")
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.black.opacity(0.75), in: Capsule())
-            .foregroundStyle(.white)
+      if hovered {
+        VStack(alignment: .leading, spacing: 6) {
+          if !allDownloaded {
+            albumHoverAction("Download", systemImage: "arrow.down") {
+              app.download(album)
+            }
+            .accessibilityLabel("Download")
+          }
+          if app.hasDownload(album) {
+            albumHoverAction("Remove", systemImage: "trash") {
+              app.removeDownload(album)
+            }
+            .accessibilityLabel("Remove download")
+          }
         }
-        .buttonStyle(.plain)
         .padding(8)
-        .accessibilityLabel("Download")
       }
     }
     .scaleEffect(hovered ? 1.03 : 1)
@@ -229,13 +232,20 @@ private struct AlbumCard: View {
     }
   }
 
-  private var downloadedBadge: some View {
-    Image(systemName: "checkmark.circle.fill")
-      .font(.title3)
-      .symbolRenderingMode(.palette)
-      .foregroundStyle(.white, .green)
-      .padding(6)
-      .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+  private func albumHoverAction(
+    _ title: String,
+    systemImage: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Label(title, systemImage: systemImage)
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(.black.opacity(0.75), in: Capsule())
+        .foregroundStyle(.white)
+    }
+    .buttonStyle(.plain)
   }
 }
 
@@ -265,12 +275,8 @@ struct AlbumDetailView: View {
           ZStack(alignment: .topTrailing) {
             CachedImage(itemId: art.id, tag: art.tag, kind: .primary, maxWidth: 600)
             if allDownloaded {
-              Image(systemName: "checkmark.circle.fill")
-                .font(.title2)
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, .green)
+              DownloadedBadge(onArtwork: true)
                 .padding(8)
-                .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
             }
           }
           .frame(width: 200, height: 200)
@@ -305,19 +311,22 @@ struct AlbumDetailView: View {
               .buttonStyle(.bordered)
               .disabled(tracks.isEmpty)
 
-              if allDownloaded {
-                Label("Downloaded", systemImage: "checkmark.circle.fill")
-                  .foregroundStyle(.green)
-              } else {
+              if !allDownloaded {
                 Button {
-                  for track in tracks {
-                    app.enqueueDownload(track)
-                  }
+                  app.download(album)
                 } label: {
                   Label("Download", systemImage: "arrow.down.circle")
                 }
                 .buttonStyle(.bordered)
                 .disabled(tracks.isEmpty)
+              }
+              if app.hasDownload(album) {
+                Button {
+                  app.removeDownload(album)
+                } label: {
+                  Label("Remove downloads", systemImage: "trash")
+                }
+                .buttonStyle(.bordered)
               }
             }
           }
@@ -379,10 +388,21 @@ struct TrackRow: View {
       }
       .buttonStyle(.plain)
 
-      if app.downloadSnapshot(for: track.id)?.state == .completed {
-        Image(systemName: "arrow.down.circle.fill")
-          .foregroundStyle(.green)
-          .help("Downloaded")
+      if let snapshot = app.downloadSnapshot(for: track.id) {
+        if snapshot.state == .completed {
+          DownloadedBadge()
+        } else {
+          Text(downloadStateLabel(snapshot.state))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(downloadStateColor(snapshot.state))
+        }
+        Button {
+          app.deleteDownload(track.id)
+        } label: {
+          Image(systemName: "trash")
+        }
+        .buttonStyle(.borderless)
+        .help(snapshot.state == .completed ? "Remove download" : "Cancel download")
       } else {
         Button {
           app.enqueueDownload(track)
