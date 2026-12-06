@@ -74,7 +74,7 @@ network.
 | `~/Library/Application Support/Starr/session.json` | Server URL, token, user id, device id, headers | `0600` |
 | `~/Library/Application Support/Starr/headers.txt` | Header text for the login form | `0600` |
 | `~/Library/Application Support/Starr/Downloads/{itemId}/` | `media.{ext}` and `subs/{index}.{ext}` | default |
-| `~/Library/Caches/Starr/Images/` | Poster and backdrop cache, pruned to 500 MB | default |
+| `~/Library/Caches/Starr/Images/` | Artwork cache keyed by image tag, pruned to 500 MB | default |
 | `UserDefaults` (`in.melv.starr`) | Last server URL, last username, device id | — |
 
 Removing the Application Support directory resets the app to a signed-out,

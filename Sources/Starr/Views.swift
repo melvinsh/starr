@@ -728,6 +728,40 @@ struct SeriesDetailView: View {
     return "\(count) season\(count == 1 ? "" : "s")"
   }
 
+  private func seasonTitle(_ season: MediaItem) -> String {
+    season.name.isEmpty ? "Season \(season.indexNumber ?? 0)" : season.name
+  }
+
+  @ViewBuilder
+  private func seasonActions(for season: MediaItem) -> some View {
+    let isFullyDownloaded = app.isFullyDownloaded(season)
+    if isFullyDownloaded {
+      DownloadedBadge()
+    }
+    if !isFullyDownloaded {
+      Button {
+        app.download(season)
+      } label: {
+        Label("Download", systemImage: "arrow.down.circle")
+      }
+      .buttonStyle(.bordered)
+      .controlSize(.small)
+      .help("Download every episode in \(seasonTitle(season))")
+      .accessibilityLabel("Download \(seasonTitle(season))")
+    }
+    if app.hasDownload(season) {
+      Button(role: .destructive) {
+        app.removeDownload(season)
+      } label: {
+        Label("Remove", systemImage: "trash")
+      }
+      .buttonStyle(.bordered)
+      .controlSize(.small)
+      .help("Remove downloaded episodes in \(seasonTitle(season))")
+      .accessibilityLabel("Remove \(seasonTitle(season)) downloads")
+    }
+  }
+
   private func seriesAction(
     _ title: String,
     systemImage: String,
@@ -838,9 +872,13 @@ struct SeriesDetailView: View {
               let seasonEpisodes = episodes(in: season)
               if !seasonEpisodes.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                  Text(season.name.isEmpty ? "Season \(season.indexNumber ?? 0)" : season.name)
-                    .font(.title3.bold())
-                    .padding(.bottom, 4)
+                  HStack(spacing: 8) {
+                    Text(seasonTitle(season))
+                      .font(.title3.bold())
+                    seasonActions(for: season)
+                    Spacer()
+                  }
+                  .padding(.bottom, 4)
 
                   ForEach(seasonEpisodes) { episode in
                     EpisodeRow(episode: episode)

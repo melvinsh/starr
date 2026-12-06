@@ -121,11 +121,17 @@ persisted per chunk, which is what makes a crash survivable:
 
 ### Image cache
 
-`ImageCache` serves posters and backdrops with a two-tier cache:
+`ImageCache` serves every poster, backdrop, episode thumbnail, and album cover
+with a two-tier cache:
 
-- `NSCache` limited to 200 MB in memory,
+- one source file per server, item, tag, and kind, fetched at a canonical width
+  (800 for primary art, 1280 for backdrops); smaller display sizes are decoded
+  from that file, so changing view size never triggers another request,
+- `NSCache` limited to 200 MB in memory, keyed by source plus display width,
 - files in `~/Library/Caches/Starr/Images` pruned to 500 MB,
-- at most 4 concurrent fetches, with callers coalesced per URL.
+- the tag is part of the key, so artwork is fetched again only when Jellyfin
+  reports a new tag, and 404s are remembered for the session,
+- at most 4 concurrent fetches, with callers coalesced per artwork.
 
 Images are requested through the same custom headers as the API, so a proxy in
 front of the server sees consistent requests.

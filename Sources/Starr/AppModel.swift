@@ -433,7 +433,7 @@ final class AppModel: ObservableObject {
     Task { await downloadManager?.enqueue(item: item) }
   }
 
-  /// A movie, every episode of a show, or every track of an album.
+  /// A movie, every episode of a show or season, or every track of an album.
   func download(_ item: MediaItem) {
     for piece in downloadables(for: item) {
       enqueueDownload(piece)

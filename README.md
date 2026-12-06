@@ -35,6 +35,7 @@ local demo server, not a real catalogue.
 - Seen and downloaded markers, each with its own undo.
 - Direct play for video with external subtitles. Playback resumes where you left
   off and reports progress back to the server.
+- Download a whole show, one season, or a single episode from the show page.
 - Downloads grouped by show and album, with per-group progress and bulk removal.
 - Downloads pick up where they stopped instead of starting over.
 - Music queue with shuffle and repeat, using downloaded tracks when present.
@@ -103,7 +104,7 @@ Starr keeps its state in your user library:
 | `~/Library/Application Support/Starr/session.json` | Server URL, token, device ID, headers (mode `0600`) |
 | `~/Library/Application Support/Starr/headers.txt` | Header text kept for the login form (mode `0600`) |
 | `~/Library/Application Support/Starr/Downloads/` | Downloaded media and subtitles, one directory per item |
-| `~/Library/Caches/Starr/Images/` | Poster and backdrop cache |
+| `~/Library/Caches/Starr/Images/` | Artwork cache, keyed by image tag |
 
 See [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) for the URL rules, sign-out
 behaviour, and the live-test variables.
