@@ -112,12 +112,31 @@ struct RootView: View {
     HStack(spacing: 8) {
       Label(item.title, systemImage: item.systemImage)
       Spacer()
-      if let count = count(for: item) {
+      if item == .downloads, !activeDownloads.isEmpty {
+        DownloadIndicator(
+          progress: activeDownloadProgress ?? 0,
+          count: activeDownloads.count
+        )
+      } else if let count = count(for: item) {
         Text("\(count)")
           .font(.caption)
           .foregroundStyle(.secondary)
       }
     }
+  }
+
+  private var activeDownloads: [DownloadSnapshot] {
+    app.downloads.filter { $0.state == .downloading || $0.state == .queued }
+  }
+
+  /// Aggregate progress across queued and running downloads; queued items count
+  /// with their full size so the ring does not jump when a transfer starts.
+  private var activeDownloadProgress: Double? {
+    let sized = activeDownloads.filter { $0.totalBytes > 0 }
+    guard !sized.isEmpty else { return nil }
+    let total = sized.reduce(Int64(0)) { $0 + $1.totalBytes }
+    let done = sized.reduce(Int64(0)) { $0 + min($1.bytesDownloaded, $1.totalBytes) }
+    return total > 0 ? min(1, Double(done) / Double(total)) : nil
   }
 
   private func count(for section: SidebarSection) -> Int? {
@@ -206,5 +225,31 @@ struct RootView: View {
     case .downloads:
       DownloadsView(searchText: searchText)
     }
+  }
+}
+
+/// Compact ring plus active count for the Downloads sidebar row.
+private struct DownloadIndicator: View {
+  let progress: Double
+  let count: Int
+
+  var body: some View {
+    HStack(spacing: 5) {
+      ZStack {
+        Circle()
+          .stroke(Color.secondary.opacity(0.25), lineWidth: 2)
+        Circle()
+          .trim(from: 0, to: progress)
+          .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+          .rotationEffect(.degrees(-90))
+      }
+      .frame(width: 12, height: 12)
+
+      Text("\(count)")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(count) downloading, \(Int(progress * 100)) percent")
   }
 }
