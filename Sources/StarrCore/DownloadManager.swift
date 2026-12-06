@@ -90,6 +90,9 @@ public actor DownloadManager {
   private var operations: [String: DownloadOperation] = [:]
   private var updateContinuation: AsyncStream<[DownloadSnapshot]>.Continuation?
   private let maxConcurrent = 2
+  /// After this many stalled transfers in a row the watchdog is turned off for
+  /// the item, so a genuinely slow link is not reconnected forever.
+  private let maxStallReconnects = 3
   private let encoder = JSONEncoder()
   private let decoder = JSONDecoder()
 
@@ -288,7 +291,6 @@ public actor DownloadManager {
       return
     }
 
-    let existing = fileSize(mediaURL)
     let expectedSize = item.sizeBytes
     if !hasEnoughFreeSpace(for: expectedSize ?? 0) {
       await markFailed(item.id, message: "Not enough free space.")
@@ -298,18 +300,26 @@ public actor DownloadManager {
     }
 
     var restartFromZero = false
+    var stalls = 0
     repeat {
       if restartFromZero {
         try? FileManager.default.removeItem(at: mediaURL)
         FileManager.default.createFile(atPath: mediaURL.path, contents: nil)
       }
-      let offset = restartFromZero ? 0 : existing
+      let offset = restartFromZero ? 0 : fileSize(mediaURL)
+      if !restartFromZero, let expectedSize, offset == expectedSize {
+        await finishCompleted(item: item, session: session, mediaURL: mediaURL)
+        await emit()
+        await pump()
+        return
+      }
       let request = Endpoints.downloadRequest(session: session, itemId: item.id, existingBytes: offset)
       let operation = DownloadOperation(
         request: request,
         fileURL: mediaURL,
         startOffset: offset,
-        expectedSize: expectedSize
+        expectedSize: expectedSize,
+        watchThroughput: stalls < maxStallReconnects
       ) { [weak self] bytes, total in
         Task { await self?.progress(itemId: item.id, bytes: bytes, total: total) }
       }
@@ -320,6 +330,9 @@ public actor DownloadManager {
       switch outcome {
       case .rangeIgnored where !restartFromZero:
         restartFromZero = true
+        continue
+      case .stalled:
+        stalls += 1
         continue
       case .completed:
         await finishCompleted(item: item, session: session, mediaURL: mediaURL)
@@ -688,22 +701,56 @@ public actor DownloadManager {
 
 // MARK: - Operation
 
+/// Reports a stalled connection when too little data arrives in a window,
+/// which is what a wedged TCP stream looks like: alive, but a trickle.
+struct ThroughputWatchdog: Sendable {
+  let minimumBytesPerSecond: Int64
+  let window: TimeInterval
+  private var windowStart: Date
+  private var windowBytes: Int64
+
+  init(minimumBytesPerSecond: Int64, window: TimeInterval, startedAt: Date = Date()) {
+    self.minimumBytesPerSecond = minimumBytesPerSecond
+    self.window = window
+    self.windowStart = startedAt
+    self.windowBytes = 0
+  }
+
+  /// `true` when a full window elapsed with an average below the floor.
+  mutating func shouldReconnect(received: Int64, now: Date) -> Bool {
+    let elapsed = now.timeIntervalSince(windowStart)
+    guard elapsed >= window else { return false }
+    let bytesInWindow = max(0, received - windowBytes)
+    windowBytes = received
+    windowStart = now
+    return Double(bytesInWindow) / elapsed < Double(minimumBytesPerSecond)
+  }
+}
+
 final class DownloadOperation: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   enum Outcome: Sendable {
     case completed
     case paused(bytes: Int64)
     case rangeIgnored
+    case stalled
     case failed(message: String, retryable: Bool, unauthorized: Bool)
   }
+
+  /// A connection averaging less than this over ``watchdogWindow`` is treated
+  /// as stalled; the manager then reconnects with a Range request.
+  static let watchdogMinimumBytesPerSecond: Int64 = 1_048_576
+  static let watchdogWindow: TimeInterval = 20
 
   private let request: URLRequest
   private let fileURL: URL
   private let startOffset: Int64
   private let expectedSize: Int64?
+  private let watchThroughput: Bool
   private let onProgress: @Sendable (Int64, Int64) -> Void
 
   private var session: URLSession!
   private let delegateQueue = OperationQueue()
+  private let watchdogQueue = DispatchQueue(label: "in.melv.starr.download.watchdog")
   private let lock = NSLock()
   private var continuation: CheckedContinuation<Outcome, Never>?
   private var finished = false
@@ -712,18 +759,22 @@ final class DownloadOperation: NSObject, URLSessionDataDelegate, @unchecked Send
   private var received: Int64 = 0
   private var expectedTotal: Int64 = 0
   private var lastProgress = Date.distantPast
+  private var throughput: ThroughputWatchdog?
+  private var watchdog: DispatchSourceTimer?
 
   init(
     request: URLRequest,
     fileURL: URL,
     startOffset: Int64,
     expectedSize: Int64?,
+    watchThroughput: Bool,
     onProgress: @escaping @Sendable (Int64, Int64) -> Void
   ) {
     self.request = request
     self.fileURL = fileURL
     self.startOffset = startOffset
     self.expectedSize = expectedSize
+    self.watchThroughput = watchThroughput
     self.onProgress = onProgress
     super.init()
 
@@ -736,6 +787,7 @@ final class DownloadOperation: NSObject, URLSessionDataDelegate, @unchecked Send
   }
 
   deinit {
+    watchdog?.cancel()
     session?.invalidateAndCancel()
   }
 
@@ -757,6 +809,7 @@ final class DownloadOperation: NSObject, URLSessionDataDelegate, @unchecked Send
         return
       }
       session.dataTask(with: request).resume()
+      startWatchdog()
     }
   }
 
@@ -783,15 +836,54 @@ final class DownloadOperation: NSObject, URLSessionDataDelegate, @unchecked Send
     self.continuation = nil
     let handle = fileHandle
     fileHandle = nil
+    let timer = watchdog
+    watchdog = nil
     lock.unlock()
 
     try? handle?.close()
+    timer?.cancel()
     session.invalidateAndCancel()
     continuation?.resume(returning: outcome)
   }
 
   private func currentBytes() -> Int64 {
     startOffset + received
+  }
+
+  // MARK: Throughput watchdog
+
+  private func startWatchdog() {
+    guard watchThroughput else { return }
+    throughput = ThroughputWatchdog(
+      minimumBytesPerSecond: Self.watchdogMinimumBytesPerSecond,
+      window: Self.watchdogWindow
+    )
+    let timer = DispatchSource.makeTimerSource(queue: watchdogQueue)
+    timer.schedule(deadline: .now() + Self.watchdogWindow, repeating: 1)
+    timer.setEventHandler { [weak self] in self?.checkThroughput() }
+    lock.lock()
+    if finished {
+      lock.unlock()
+      timer.cancel()
+      return
+    }
+    watchdog = timer
+    lock.unlock()
+    timer.resume()
+  }
+
+  private func checkThroughput() {
+    lock.lock()
+    let active = !finished && !cancelled
+    let bytes = received
+    lock.unlock()
+    guard active, let current = throughput else { return }
+    var state = current
+    let stalled = state.shouldReconnect(received: bytes, now: Date())
+    throughput = state
+    if stalled {
+      finish(.stalled)
+    }
   }
 
   // MARK: URLSessionDataDelegate

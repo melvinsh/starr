@@ -32,6 +32,25 @@ struct DownloadManagerTests {
     #expect(DownloadManager.parseContentRange("bytes 1-2/unknown") == nil)
   }
 
+  // MARK: - Throughput watchdog
+
+  @Test func watchdogFlagsSlowWindow() {
+    let start = Date(timeIntervalSince1970: 1_000)
+    var watchdog = ThroughputWatchdog(minimumBytesPerSecond: 1_000_000, window: 20, startedAt: start)
+
+    let early = watchdog.shouldReconnect(received: 19_000_000, now: start.addingTimeInterval(10))
+    #expect(!early)
+
+    let slow = watchdog.shouldReconnect(received: 19_000_000, now: start.addingTimeInterval(20))
+    #expect(slow)
+
+    let notElapsed = watchdog.shouldReconnect(received: 50_000_000, now: start.addingTimeInterval(30))
+    #expect(!notElapsed)
+
+    let healthy = watchdog.shouldReconnect(received: 90_000_000, now: start.addingTimeInterval(40))
+    #expect(!healthy)
+  }
+
   // MARK: - Resume from the file on disk
 
   @Test func resumeUsesOnDiskSize() async throws {
