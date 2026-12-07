@@ -83,6 +83,35 @@ struct LibraryStoreTests {
     #expect(snapshot.item(id: "ep1")?.userData.played == true)
   }
 
+  @Test func serverSnapshotDropsItemsRemovedFromServer() async throws {
+    let (db, directory) = try makeDatabase()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = LibraryStore(db: db)
+
+    try await store.replaceLibrary(items: [
+      item("series1", type: .series),
+      item("season1", type: .season, seriesId: "series1", index: 1),
+      item("ep1", type: .episode, seriesId: "series1", seasonId: "season1", index: 1),
+      item("movie1", type: .movie),
+    ])
+    try await store.markPlayback(itemId: "ep1", positionTicks: 100_000_000, played: false)
+
+    // The show was deleted on the server; only the movie remains in the snapshot.
+    try await store.replaceLibrary(items: [item("movie1", type: .movie)])
+
+    let snapshot = try await store.snapshot()
+    #expect(snapshot.item(id: "movie1") != nil)
+    #expect(snapshot.item(id: "series1") == nil)
+    #expect(snapshot.item(id: "season1") == nil)
+    #expect(snapshot.item(id: "ep1") == nil)
+    #expect(snapshot.series.isEmpty)
+    #expect(snapshot.seasonsBySeries.isEmpty)
+    #expect(snapshot.episodesBySeason.isEmpty)
+
+    // The outbox row for the removed episode is preserved.
+    #expect(try await store.pendingCount() == 1)
+  }
+
   @Test func markingSeenDropsEpisodeFromContinueWatching() async throws {
     let (db, directory) = try makeDatabase()
     defer { try? FileManager.default.removeItem(at: directory) }

@@ -85,6 +85,13 @@ public actor LibraryStore {
           ]
         )
       }
+
+      // Every row in this snapshot was stamped with `now`; anything else is gone from
+      // the server and must leave the cache too. userData and download rows survive.
+      try database.execute(
+        sql: "DELETE FROM libraryItem WHERE updatedAt <> ?",
+        arguments: [now]
+      )
     }
   }
 
